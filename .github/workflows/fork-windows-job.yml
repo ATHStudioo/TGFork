@@ -1,0 +1,148 @@
+name: Fork Windows worker
+
+on:
+  workflow_call:
+    inputs:
+      group:
+        type: string
+        required: true
+      stages:
+        type: string
+        default: ''
+      prerequisites:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: ${{ inputs.group }}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 350
+    env:
+      DEPENDENCY_GROUP: ${{ inputs.group }}
+      PREPARE_STAGES: ${{ inputs.stages }}
+      CMAKE_BUILD_PARALLEL_LEVEL: '4'
+      CARGO_INCREMENTAL: '0'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: tdesktop
+          submodules: ${{ inputs.group == 'telegram' && 'recursive' || 'false' }}
+          persist-credentials: false
+
+      - name: Check out CMake helpers
+        if: inputs.group != 'telegram'
+        run: git -C tdesktop submodule update --init --depth 1 cmake
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Read Windows SDK version
+        id: sdk
+        shell: pwsh
+        run: |
+          $docs = Get-Content tdesktop/docs/building-win.md -Raw
+          if ($docs -notmatch '\*\*([\d.]+)\*\* SDK version') { throw 'Missing Windows SDK version' }
+          "version=$($Matches[1])" >> $env:GITHUB_OUTPUT
+
+      - uses: Eden-CI/msvc-dev-cmd@master
+        with:
+          arch: x64
+          sdk: ${{ steps.sdk.outputs.version }}
+          toolset: '14.44'
+
+      - name: Identify dependency build inputs
+        if: inputs.group != 'telegram'
+        id: abi
+        shell: pwsh
+        run: |
+          $python = python -c "import platform; print(platform.python_version())"
+          $helpers = git -C tdesktop/cmake rev-parse HEAD
+          "version=$($env:VCToolsVersion)-$python-$helpers" >> $env:GITHUB_OUTPUT
+
+      - name: Restore dependency archive
+        id: cache
+        if: inputs.group != 'telegram'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/deps-${{ inputs.group }}.tar.gz
+          key: win-x64-${{ inputs.group }}-${{ steps.sdk.outputs.version }}-${{ steps.abi.outputs.version }}-${{ hashFiles('tdesktop/Telegram/build/prepare/**', 'tdesktop/Telegram/build/qt_version.py', 'tdesktop/.github/workflows/fork-windows*.yml', 'tdesktop/.github/scripts/fork-windows.py') }}
+
+      - name: Free runner disk space
+        if: steps.cache.outputs.cache-hit != 'true' && (inputs.group == 'qt' || inputs.group == 'webrtc' || inputs.group == 'telegram')
+        shell: pwsh
+        run: |
+          foreach ($directory in @('C:\Android\android-sdk', 'C:\Miniconda', 'C:\vcpkg')) {
+            if (Test-Path -LiteralPath $directory) {
+              $target = (Resolve-Path -LiteralPath $directory).Path
+              if ($target -eq $directory) { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Continue }
+            }
+          }
+          Write-Host ('{0:N1} GiB free' -f ((Get-PSDrive C).Free / 1GB))
+
+      - name: Download prerequisite archives
+        if: inputs.prerequisites != '' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@v7
+        with:
+          pattern: ${{ inputs.prerequisites }}
+          path: ${{ runner.temp }}/fork-prerequisites
+          merge-multiple: true
+
+      - name: Unpack prerequisites
+        if: inputs.prerequisites != '' && steps.cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $archives = @(Get-ChildItem "$env:RUNNER_TEMP/fork-prerequisites" -Filter '*.tar.gz')
+          if (!$archives) { throw 'No prerequisite archives downloaded' }
+          foreach ($archive in $archives) {
+            tar.exe -xf $archive.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Remove-Item -LiteralPath $archive.FullName
+          }
+
+      - name: Build dependencies and pack outputs
+        if: inputs.group != 'telegram' && steps.cache.outputs.cache-hit != 'true'
+        run: python tdesktop/.github/scripts/fork-windows.py
+
+      - name: Upload dependency archive
+        if: inputs.group != 'telegram'
+        uses: actions/upload-artifact@v7
+        with:
+          name: deps-${{ inputs.group }}
+          path: ${{ runner.temp }}/deps-${{ inputs.group }}.tar.gz
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Save dependency archive
+        if: inputs.group != 'telegram' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/deps-${{ inputs.group }}.tar.gz
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Configure and build Telegram Desktop
+        if: inputs.group == 'telegram'
+        shell: cmd
+        working-directory: tdesktop/Telegram
+        run: |
+          call configure.bat -G "Ninja Multi-Config" -D TDESKTOP_API_TEST=ON ^
+            -D CMAKE_CONFIGURATION_TYPES=Debug -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= ^
+            -D DESKTOP_APP_ENABLE_LTO=OFF -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
+            -D DESKTOP_APP_DISABLE_CRASH_REPORTS=OFF || exit /b 1
+          cmake --build ..\out --config Debug --target Telegram
+
+      - name: Upload Telegram Desktop
+        if: inputs.group == 'telegram'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Telegram-Windows-x64-Debug
+          path: tdesktop/out/Debug/Telegram.exe
+          if-no-files-found: error
+          retention-days: 14

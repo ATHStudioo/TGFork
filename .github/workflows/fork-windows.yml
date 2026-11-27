@@ -1,0 +1,97 @@
+name: Fork Windows x64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-windows-x64-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tools:
+    uses: ./.github/workflows/fork-windows-job.yml
+    with:
+      group: tools
+      stages: patches msys64 python NuGet jom gyp
+
+  core:
+    needs: tools
+    uses: ./.github/workflows/fork-windows-job.yml
+    with:
+      group: core
+      prerequisites: deps-tools
+      stages: lzma zlib mozjpeg openssl3 rnnoise regex openal-soft
+
+  codecs:
+    needs: tools
+    uses: ./.github/workflows/fork-windows-job.yml
+    with:
+      group: codecs
+      prerequisites: deps-tools
+      stages: opus gas-preprocessor dav1d openh264 libvpx nv-codec-headers
+
+  rust:
+    needs: tools
+    uses: ./.github/workflows/fork-windows-job.yml
+    with:
+      group: rust
+      prerequisites: deps-tools
+      stages: rust tlottie wallet-engine tdesktop_rust
+
+  qt-inputs:
+    needs: [tools, core]
+    uses: ./.github/workflows/fork-windows-job.yml
+    with:
+      group: qt-inputs
+      prerequisites: deps-@(tools|core)
+      stages: libwebp liblcms2 qt6_windows7 tg_angle
+
+  ffmpeg:
+    needs: [tools, codecs]
+    uses: ./.github/workflows/fork-windows-job.yml
+    with:
+      group: ffmpeg
+      prerequisites: deps-@(tools|codecs)
+      stages: ffmpeg
+
+  support:
+    needs: [tools, core]
+    uses: ./.github/workflows/fork-windows-job.yml
+    with:
+      group: support
+      prerequisites: deps-@(tools|core)
+      stages: breakpad tde2e
+
+  images:
+    needs: [tools, codecs, ffmpeg]
+    uses: ./.github/workflows/fork-windows-job.yml
+    with:
+      group: images
+      prerequisites: deps-@(tools|codecs|ffmpeg)
+      stages: libavif libjxl libheif
+
+  webrtc:
+    needs: [tools, core, codecs, ffmpeg]
+    uses: ./.github/workflows/fork-windows-job.yml
+    with:
+      group: webrtc
+      prerequisites: deps-@(tools|core|codecs|ffmpeg)
+      stages: tg_owt
+
+  qt:
+    needs: [tools, core, qt-inputs]
+    uses: ./.github/workflows/fork-windows-job.yml
+    with:
+      group: qt
+      prerequisites: deps-@(tools|core|qt-inputs)
+      stages: qt_{qt}
+
+  telegram:
+    needs: [tools, core, codecs, rust, qt-inputs, ffmpeg, support, images, webrtc, qt]
+    uses: ./.github/workflows/fork-windows-job.yml
+    with:
+      group: telegram
+      prerequisites: deps-*
