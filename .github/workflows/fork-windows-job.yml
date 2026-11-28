@@ -28,6 +28,7 @@ jobs:
   windows:
     name: ${{ inputs.group }}
     runs-on: windows-2025-vs2026
+    environment: ${{ inputs.group == 'telegram' && !inputs.test-api && 'TELEGRAM_API_ID' || '' }}
     timeout-minutes: 350
     env:
       DEPENDENCY_GROUP: ${{ inputs.group }}

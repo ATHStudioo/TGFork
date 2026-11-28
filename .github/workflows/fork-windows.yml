@@ -18,6 +18,7 @@ concurrency:
 jobs:
   check-api:
     runs-on: ubuntu-latest
+    environment: ${{ !inputs.test_api && 'TELEGRAM_API_ID' || '' }}
     steps:
       - name: Validate Telegram API credentials
         if: '!inputs.test_api'
@@ -26,7 +27,7 @@ jobs:
           API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: |
           if [[ ! "$API_ID" =~ ^[1-9][0-9]{0,9}$ || "$API_ID" == 17349 || ! "$API_HASH" =~ ^[[:xdigit:]]{32}$ ]]; then
-            echo "::error::Set TELEGRAM_API_ID and TELEGRAM_API_HASH in the repository's Actions secrets. Use credentials from my.telegram.org."
+            echo "::error::Set TELEGRAM_API_ID and TELEGRAM_API_HASH in the TELEGRAM_API_ID GitHub environment. Use credentials from my.telegram.org."
             exit 1
           fi
 
