@@ -3383,25 +3383,47 @@ void Session::checkFormattedDateUpdates() {
 	scheduleNextFormattedDateUpdate();
 }
 
-void Session::recordYodagramDeletion(
+void Session::destroyMessagesFromServer(
 		PeerId peerId,
 		const QVector<MTPint> &data,
 		const std::vector<not_null<HistoryItem*>> &items) {
 	auto &archive = _session->local().yodagram();
-	if (!archive.enabled()) {
-		return;
-	}
-	auto ids = std::vector<MsgId>();
-	ids.reserve(data.size());
-	for (const auto &id : data) {
-		ids.emplace_back(id.v);
-	}
-	for (const auto &item : items) {
-		if (archive.remember(*item) && archive.shows(*item->history()->peer)) {
-			item->suppressYodagramRemovalAnimation();
+	auto archived = base::flat_set<FullMsgId>();
+	auto inBlocks = base::flat_set<FullMsgId>();
+	if (archive.enabled()) {
+		auto ids = std::vector<MsgId>();
+		ids.reserve(data.size());
+		for (const auto &id : data) {
+			ids.emplace_back(id.v);
+		}
+		for (const auto &item : items) {
+			archive.remember(*item);
+		}
+		for (const auto &id : archive.markDeleted(peerId, ids)) {
+			archived.emplace(id);
+		}
+		for (const auto &item : items) {
+			const auto id = item->fullId();
+			if (archived.contains(id) && archive.canRemember(*item)
+				&& archive.shows(*item->history()->peer)) {
+				item->suppressYodagramRemovalAnimation();
+				if (item->mainView()) {
+					inBlocks.emplace(id);
+				}
+			}
 		}
 	}
-	archive.markDeleted(peerId, ids);
+	if (!items.empty()) {
+		notifyItemsAboutToBeDestroyed(items);
+		for (const auto &item : items) {
+			item->destroy();
+		}
+	}
+	for (const auto &id : archived) {
+		if (const auto history = historyLoaded(id.peer)) {
+			history->showYodagramDeletion(id.msg, inBlocks.contains(id));
+		}
+	}
 }
 
 void Session::processMessagesDeleted(
@@ -3411,7 +3433,7 @@ void Session::processMessagesDeleted(
 	const auto list = messagesList(peerId);
 	const auto affected = historyLoaded(peerId);
 	if (!list && !affected) {
-		recordYodagramDeletion(peerId, data, {});
+		destroyMessagesFromServer(peerId, data, {});
 		return;
 	}
 
@@ -3427,15 +3449,8 @@ void Session::processMessagesDeleted(
 			affected->unknownMessageDeleted(messageId.v);
 		}
 	}
-	recordYodagramDeletion(peerId, data, toDestroy);
-	if (!toDestroy.empty()) {
-		notifyItemsAboutToBeDestroyed(toDestroy);
-		for (const auto &item : toDestroy) {
-			item->destroy();
-		}
-	}
+	destroyMessagesFromServer(peerId, data, toDestroy);
 	for (const auto &history : historiesToCheck) {
-		history->refreshYodagramMessages();
 		if (!history->chatListMessageKnown()) {
 			history->requestChatListMessage();
 		}
@@ -3453,15 +3468,8 @@ void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
 			historiesToCheck.emplace(history);
 		}
 	}
-	recordYodagramDeletion({}, data, toDestroy);
-	if (!toDestroy.empty()) {
-		notifyItemsAboutToBeDestroyed(toDestroy);
-		for (const auto &item : toDestroy) {
-			item->destroy();
-		}
-	}
+	destroyMessagesFromServer({}, data, toDestroy);
 	for (const auto &history : historiesToCheck) {
-		history->refreshYodagramMessages();
 		if (!history->chatListMessageKnown()) {
 			history->requestChatListMessage();
 		}
@@ -3665,6 +3673,18 @@ HistoryItem *Session::addNewMessage(
 		NewMessageType type) {
 	const auto peerId = PeerFromMessage(data);
 	if (!peerId || data.type() == mtpc_messageEmpty) {
+		return nullptr;
+	}
+
+	if (type == NewMessageType::Unread && data.type() == mtpc_message
+		&& IsServerMsgId(id)
+		&& _session->local().yodagram().takeRecentDeletion({ peerId, id })) {
+		const auto item = history(peerId)->addNewMessage(
+			id, data, localFlags, NewMessageType::Existing);
+		destroyMessagesFromServer(
+			peerIsChannel(peerId) ? peerId : PeerId(),
+			{ MTP_int(id) },
+			{ item });
 		return nullptr;
 	}
 

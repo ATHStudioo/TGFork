@@ -153,8 +153,13 @@ public:
 
 	void destroyMessage(not_null<HistoryItem*> item);
 	void refreshYodagramMessages();
+	void showYodagramDeletion(MsgId original, bool wasInBlocks);
 	[[nodiscard]] bool showsYodagramMessages() const;
-	void loadYodagramMessages(TimeId first, TimeId last, MsgId topic = {});
+	void loadYodagramMessages(
+		TimeId first,
+		TimeId last,
+		MsgId topic = {},
+		MsgId original = {});
 	void removeYodagramViews();
 	void destroyMessagesByDates(TimeId minDate, TimeId maxDate);
 	void destroyMessagesByTopic(MsgId topicRootId);

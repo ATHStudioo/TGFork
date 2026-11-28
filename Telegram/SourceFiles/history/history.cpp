@@ -4321,7 +4321,25 @@ bool History::showsYodagramMessages() const {
 	return session().local().yodagram().shows(*peer);
 }
 
-void History::loadYodagramMessages(TimeId first, TimeId last, MsgId topic) {
+void History::showYodagramDeletion(MsgId original, bool wasInBlocks) {
+	loadYodagramMessages(0, std::numeric_limits<TimeId>::max(), {}, original);
+	if (!wasInBlocks) {
+		return;
+	}
+	for (const auto &item : _clientSideMessages) {
+		if (item->yodagramOriginalId() == original && !item->mainView()) {
+			insertMessageToBlocks(item);
+			owner().notifyHistoryChangeDelayed(this);
+			break;
+		}
+	}
+}
+
+void History::loadYodagramMessages(
+		TimeId first,
+		TimeId last,
+		MsgId topic,
+		MsgId original) {
 	auto &archive = session().local().yodagram();
 	if (!archive.shows(*peer)) {
 		return;
@@ -4332,7 +4350,7 @@ void History::loadYodagramMessages(TimeId first, TimeId last, MsgId topic) {
 			existing.emplace(original);
 		}
 	}
-	for (const auto &record : archive.deleted(peer->id, first, last, topic)) {
+	for (const auto &record : archive.deleted(peer->id, first, last, topic, original)) {
 		if (existing.contains(record.id.msg)
 			|| owner().message(record.id)) {
 			continue;

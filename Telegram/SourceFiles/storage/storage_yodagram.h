@@ -65,12 +65,16 @@ public:
 	[[nodiscard]] rpl::producer<bool> screenshotsAllowed() const;
 	[[nodiscard]] bool canRemember(const HistoryItem &item) const;
 	bool remember(HistoryItem &item, bool allowPrefetch = false);
-	void markDeleted(PeerId peer, std::span<const MsgId> ids);
+	[[nodiscard]] bool takeRecentDeletion(FullMsgId id);
+	[[nodiscard]] std::vector<FullMsgId> markDeleted(
+		PeerId peer,
+		std::span<const MsgId> ids);
 	[[nodiscard]] std::vector<YodagramMessage> deleted(
 		PeerId peer,
 		TimeId first,
 		TimeId last,
-		MsgId topic = {});
+		MsgId topic = {},
+		MsgId original = {});
 	[[nodiscard]] QByteArray mediaBytes(const QByteArray &hash) const;
 	[[nodiscard]] std::array<qint64, 4> mediaSizes() const;
 	bool clearMedia(PeerId peer = {}, YodagramMedia type = {});

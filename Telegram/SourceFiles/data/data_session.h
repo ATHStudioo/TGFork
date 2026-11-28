@@ -1035,7 +1035,7 @@ public:
 	[[nodiscard]] HistoryItem *messageWithPeer(PeerId id) const;
 
 private:
-	void recordYodagramDeletion(
+	void destroyMessagesFromServer(
 		PeerId peerId,
 		const QVector<MTPint> &data,
 		const std::vector<not_null<HistoryItem*>> &items);

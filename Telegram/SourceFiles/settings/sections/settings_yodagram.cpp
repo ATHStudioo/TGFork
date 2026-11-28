@@ -3,6 +3,7 @@
 #include "data/data_histories.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
+#include "lang/lang_instance.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "storage/storage_account.h"
@@ -27,6 +28,12 @@ namespace {
 using ArchiveOptions = Storage::YodagramOptions;
 using ChatOptions = Storage::YodagramChatOptions;
 using Media = Storage::YodagramMedia;
+
+enum class Page { Main, Appearance, Media, Storage };
+
+QString Label(QString english, QString russian) {
+	return Lang::GetInstance().id() == u"ru"_q ? russian : english;
+}
 
 void Button(not_null<Ui::GenericBox*> box, QString text, Fn<void()> clicked) {
 	box->addRow(object_ptr<Ui::SettingsButton>(
@@ -80,15 +87,18 @@ void ShowArchived(
 	}));
 }
 
-} // namespace
-
-void ShowYodagramSettings(
+void ShowPage(
 		not_null<Window::SessionController*> controller,
-		PeerId peer) {
+		PeerId peer,
+		Page page) {
 	const auto session = &controller->session();
 	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
 		auto &archive = session->local().yodagram();
-		box->setTitle(rpl::single(u"Yodagram"_q));
+		const auto title = (page == Page::Appearance) ? Label(u"Appearance"_q, u"Оформление"_q)
+			: (page == Page::Media) ? Label(u"Saved media"_q, u"Сохранение медиа"_q)
+			: (page == Page::Storage) ? Label(u"Local archive"_q, u"Хранилище"_q)
+			: u"Yodagram"_q;
+		box->setTitle(rpl::single(title));
 		box->setWidth(st::boxWideWidth);
 		const auto update = [=](Fn<void(ArchiveOptions&)> change) {
 			auto &archive = session->local().yodagram();
@@ -97,9 +107,14 @@ void ShowYodagramSettings(
 			archive.setOptions(options);
 			session->data().histories().refreshYodagramViews();
 		};
-		const auto size = box->addRow(object_ptr<Ui::FlatLabel>(
-			box, QString(), st::boxLabel), st::boxRowPadding);
+		const auto size = (page == Page::Storage || peer)
+			? box->addRow(object_ptr<Ui::FlatLabel>(
+				box, QString(), st::boxLabel), st::boxRowPadding)
+			: nullptr;
 		const auto sizes = [=] {
+			if (!size) {
+				return;
+			}
 			auto &archive = session->local().yodagram();
 			const auto files = archive.mediaSizes();
 			const auto format = [](qint64 bytes) {
@@ -158,18 +173,34 @@ void ShowYodagramSettings(
 					update([=](ArchiveOptions &options) { options.*field = value; });
 				});
 			};
-			toggle(u"Keep deleted messages"_q, &ArchiveOptions::enabled);
-			toggle(u"Archive all eligible chats"_q, &ArchiveOptions::allChats);
-			toggle(u"Allow screenshots of protected chats and posts"_q,
-				&ArchiveOptions::screenshots);
-			Button(box, u"Marker color"_q, [=] {
-				const auto weak = base::make_weak(box);
-				const auto color = QColorDialog::getColor(QColor::fromRgba(
-					session->local().yodagram().options().color), box);
-				if (color.isValid() && weak) {
-					update([=](ArchiveOptions &options) { options.color = color.rgba(); });
-				}
-			});
+			if (page == Page::Main) {
+				toggle(Label(u"Keep deleted messages"_q, u"Сохранять удалённые сообщения"_q),
+					&ArchiveOptions::enabled);
+				box->addRow(object_ptr<Ui::FlatLabel>(box,
+					Label(u"Personal chats are included by default."_q,
+						u"Личные чаты включены по умолчанию."_q), st::boxLabel),
+					st::boxRowPadding);
+				toggle(Label(u"Also archive groups and channels"_q,
+					u"Сохранять также в группах и каналах"_q), &ArchiveOptions::allChats);
+				Button(box, Label(u"Appearance"_q, u"Оформление"_q),
+					[=] { ShowPage(controller, {}, Page::Appearance); });
+				Button(box, Label(u"Saving media"_q, u"Сохранение медиа"_q),
+					[=] { ShowPage(controller, {}, Page::Media); });
+				Button(box, Label(u"Storage and cleanup"_q, u"Хранилище и очистка"_q),
+					[=] { ShowPage(controller, {}, Page::Storage); });
+				toggle(Label(u"Allow screenshots of protected chats"_q,
+					u"Разрешить снимки защищённых чатов"_q), &ArchiveOptions::screenshots);
+			}
+			if (page == Page::Appearance) {
+				Button(box, Label(u"Marker color"_q, u"Цвет крестика"_q), [=] {
+					const auto weak = base::make_weak(box);
+					const auto color = QColorDialog::getColor(QColor::fromRgba(
+						session->local().yodagram().options().color), box);
+					if (color.isValid() && weak) {
+						update([=](ArchiveOptions &options) { options.color = color.rgba(); });
+					}
+				});
+			}
 			const auto number = [&](QString title, int ArchiveOptions::*field,
 					int min, int max) {
 				Button(box, title, [=] {
@@ -183,34 +214,53 @@ void ShowYodagramSettings(
 					}
 				});
 			};
-			number(u"Message opacity (%)"_q, &ArchiveOptions::opacity, 70, 100);
-			number(u"Database quota (MiB)"_q, &ArchiveOptions::messageMiB, 16, 1024);
-			number(u"Media quota (MiB)"_q, &ArchiveOptions::mediaMiB, 0, 8192);
-			number(u"Attachment limit in DMs (MiB)"_q, &ArchiveOptions::privateMiB, 1, 10);
-			number(u"Attachment limit in groups and channels (MiB)"_q,
-				&ArchiveOptions::groupMiB, 1, 5);
-			number(u"Keep messages for (days)"_q, &ArchiveOptions::days, 1, 365);
+			if (page == Page::Appearance) {
+				number(Label(u"Message opacity (%)"_q, u"Непрозрачность сообщения (%)"_q),
+					&ArchiveOptions::opacity, 70, 100);
+			} else if (page == Page::Storage) {
+				number(u"Database quota (MiB)"_q, &ArchiveOptions::messageMiB, 16, 1024);
+				number(u"Media quota (MiB)"_q, &ArchiveOptions::mediaMiB, 0, 8192);
+				number(u"Keep messages for (days)"_q, &ArchiveOptions::days, 1, 365);
+			} else if (page == Page::Media) {
+				number(Label(u"File limit in personal chats (MiB)"_q, u"Файл в личке (МиБ)"_q),
+					&ArchiveOptions::privateMiB, 1, 10);
+				number(Label(u"File limit in groups and channels (MiB)"_q,
+					u"Файл в группе или канале (МиБ)"_q), &ArchiveOptions::groupMiB, 1, 5);
+			}
 			const auto types = std::array{
 				u"photos"_q, u"videos"_q, u"video circles"_q, u"voice messages"_q,
 			};
 			for (auto index = 0; index != int(types.size()); ++index) {
 				const auto bit = quint32(1) << index;
-				Toggle(box, u"Save %1"_q.arg(types[index]), (initial.mediaTypes & bit) != 0,
-					[=](bool value) {
-						update([=](ArchiveOptions &options) {
-							options.mediaTypes = value ? (options.mediaTypes | bit)
-								: (options.mediaTypes & ~bit);
+				if (page == Page::Media) {
+					Toggle(box, u"Save %1"_q.arg(types[index]),
+						(initial.mediaTypes & bit) != 0, [=](bool value) {
+							update([=](ArchiveOptions &options) {
+								options.mediaTypes = value ? (options.mediaTypes | bit)
+									: (options.mediaTypes & ~bit);
+							});
 						});
+				} else if (page == Page::Storage) {
+					Button(box, u"Clear %1"_q.arg(types[index]), [=] {
+						clear(u"Clear saved %1?"_q.arg(types[index]), true, Media(index + 1));
 					});
-				Button(box, u"Clear %1"_q.arg(types[index]), [=] {
-					clear(u"Clear saved %1?"_q.arg(types[index]), true, Media(index + 1));
-				});
+				}
 			}
 		}
-		Button(box, u"Clear saved media"_q, [=] { clear(u"Clear saved media?"_q, true); });
-		Button(box, u"Clear archive text"_q, [=] { clear(u"Clear saved text?"_q, false); });
+		if (peer || page == Page::Storage) {
+			Button(box, u"Clear saved media"_q, [=] { clear(u"Clear saved media?"_q, true); });
+			Button(box, u"Clear archive text"_q, [=] { clear(u"Clear saved text?"_q, false); });
+		}
 		box->addButton(tr::lng_box_ok(), [=] { box->closeBox(); });
 	}));
+}
+
+} // namespace
+
+void ShowYodagramSettings(
+		not_null<Window::SessionController*> controller,
+		PeerId peer) {
+	ShowPage(controller, peer, Page::Main);
 }
 
 } // namespace Settings

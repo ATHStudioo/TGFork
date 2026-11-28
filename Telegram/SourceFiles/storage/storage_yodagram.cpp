@@ -373,6 +373,7 @@ struct YodagramArchive::State {
 	sqlite3 *db = nullptr;
 	YodagramOptions options;
 	base::flat_map<PeerId, YodagramChatOptions> chats;
+	base::flat_map<FullMsgId, qint64> recentDeletions;
 	rpl::variable<bool> screenshots = false;
 	PendingBatch pending;
 	std::future<void> writer;
@@ -409,7 +410,10 @@ void YodagramArchive::setOptions(YodagramOptions options) {
 YodagramChatOptions YodagramArchive::chatOptions(PeerId peer) const {
 	const auto i = _state->chats.find(peer);
 	return (i == _state->chats.end())
-		? YodagramChatOptions{ .capture = _state->options.allChats }
+		? YodagramChatOptions{
+			.capture = peerIsUser(peer) || _state->options.allChats,
+			.prefetch = peerIsUser(peer),
+		}
 		: i->second;
 }
 
@@ -473,7 +477,8 @@ bool YodagramArchive::remember(HistoryItem &item, bool allowPrefetch) {
 					bytes = view->imageBytes(Data::PhotoSize::Large);
 				}
 				const auto size = photo->imageByteSize(Data::PhotoSize::Large);
-				if (bytes.isEmpty() && prefetch && size > 0 && size <= limit) {
+				if (bytes.isEmpty() && prefetch && !photo->loading()
+					&& size > 0 && size <= limit) {
 					item.setYodagramMediaView(photo->createMediaView());
 					photo->load(item.fullId(), LoadFromCloudOrLocal, true);
 				}
@@ -530,37 +535,83 @@ bool YodagramArchive::remember(HistoryItem &item, bool allowPrefetch) {
 	return true;
 }
 
-void YodagramArchive::markDeleted(PeerId peer, std::span<const MsgId> ids) {
+bool YodagramArchive::takeRecentDeletion(FullMsgId id) {
+	if (!enabled() || !chatOptions(id.peer).capture) {
+		return false;
+	}
+	const auto key = FullMsgId(peerIsChannel(id.peer) ? id.peer : PeerId(), id.msg);
+	const auto i = _state->recentDeletions.find(key);
+	if (i == _state->recentDeletions.end()) {
+		return false;
+	}
+	const auto fresh = i->second > QDateTime::currentSecsSinceEpoch();
+	_state->recentDeletions.erase(i);
+	return fresh;
+}
+
+std::vector<FullMsgId> YodagramArchive::markDeleted(
+		PeerId peer,
+		std::span<const MsgId> ids) {
+	auto result = std::vector<FullMsgId>();
 	if (!enabled() || ids.empty()) {
-		return;
+		return result;
+	}
+	const auto now = QDateTime::currentSecsSinceEpoch();
+	auto &recent = _state->recentDeletions;
+	for (auto i = recent.begin(); i != recent.end();) {
+		i = (i->second <= now || recent.size() >= 4096)
+			? recent.erase(i) : std::next(i);
 	}
 	_state->flush();
 	const auto db = _state->open() ? _state->db : nullptr;
 	const auto statement = Prepare(db, peer
-		? "UPDATE messages SET deleted=unixepoch() WHERE peer=?1 AND id=?2 AND deleted=0"
-		: "UPDATE messages SET deleted=unixepoch() WHERE peer!=?1 AND id=?2 AND deleted=0"
-		  " AND (peer >> 48 & 255) IN (0,1)");
+		? "UPDATE messages SET deleted=unixepoch() WHERE peer=?1 AND id=?2"
+		  " AND deleted=0 RETURNING peer"
+		: "UPDATE messages SET deleted=unixepoch() WHERE peer!=?1 AND id=?2"
+		  " AND deleted=0 AND (peer >> 48 & 255) IN (0,1) RETURNING peer");
 	if (!statement || !Execute(db, "BEGIN IMMEDIATE")) {
-		return;
+		return result;
 	}
 	sqlite3_bind_int64(statement.get(), 1, peer.value);
 	for (const auto id : ids) {
 		sqlite3_bind_int64(statement.get(), 2, id.bare);
-		if (sqlite3_step(statement.get()) != SQLITE_DONE) {
-			break;
+		auto status = sqlite3_step(statement.get());
+		for (; status == SQLITE_ROW; status = sqlite3_step(statement.get())) {
+			result.emplace_back(
+				PeerId(uint64(sqlite3_column_int64(statement.get(), 0))),
+				id);
 		}
 		sqlite3_reset(statement.get());
+		if (status != SQLITE_DONE) {
+			Execute(db, "ROLLBACK");
+			return {};
+		}
 	}
 	if (!Execute(db, "COMMIT")) {
 		Execute(db, "ROLLBACK");
+		return {};
 	}
+	const auto matched = [&] {
+		auto set = base::flat_set<MsgId>();
+		for (const auto &id : result) {
+			set.emplace(id.msg);
+		}
+		return set;
+	}();
+	for (const auto id : ids) {
+		if (!matched.contains(id) && recent.size() < 4096) {
+			recent[FullMsgId(peer, id)] = now + 120;
+		}
+	}
+	return result;
 }
 
 std::vector<YodagramMessage> YodagramArchive::deleted(
 		PeerId peer,
 		TimeId first,
 		TimeId last,
-		MsgId topic) {
+		MsgId topic,
+		MsgId original) {
 	auto result = std::vector<YodagramMessage>();
 	_state->waitForWriter();
 	if (!enabled() || !_state->open()) {
@@ -569,7 +620,8 @@ std::vector<YodagramMessage> YodagramArchive::deleted(
 	const auto statement = Prepare(_state->db,
 		"SELECT id,date,payload,media,kind,body,thread,deleted FROM messages"
 		" WHERE peer=?1 AND deleted>=unixepoch()-?5 AND date BETWEEN ?2 AND ?3"
-		" AND (?4=0 OR thread=?4) ORDER BY date DESC,id DESC LIMIT 250");
+		" AND (?4=0 OR thread=?4) AND (?6=0 OR id=?6)"
+		" ORDER BY date DESC,id DESC LIMIT 250");
 	if (!statement) {
 		return result;
 	}
@@ -578,6 +630,7 @@ std::vector<YodagramMessage> YodagramArchive::deleted(
 	sqlite3_bind_int(statement.get(), 3, last);
 	sqlite3_bind_int64(statement.get(), 4, topic.bare);
 	sqlite3_bind_int(statement.get(), 5, _state->options.days * 86400);
+	sqlite3_bind_int64(statement.get(), 6, original.bare);
 	while (sqlite3_step(statement.get()) == SQLITE_ROW) {
 		const auto size = sqlite3_column_bytes(statement.get(), 2);
 		if (size <= 0 || size > 2 * kMaxText + 2048) {
