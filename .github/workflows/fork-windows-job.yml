@@ -127,6 +127,10 @@ jobs:
           path: ${{ runner.temp }}/deps-${{ inputs.group }}.tar.gz
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
+      - name: Install Rust standard library sources
+        if: inputs.group == 'telegram'
+        run: rustup component add rust-src
+
       - name: Configure and build Telegram Desktop
         if: inputs.group == 'telegram'
         shell: cmd
