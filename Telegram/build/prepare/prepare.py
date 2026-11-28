@@ -576,7 +576,8 @@ win:
 stage('jom', """
 win:
     powershell -Command "iwr -OutFile ./jom.zip https://master.qt.io/official_releases/jom/jom_1_1_3.zip"
-    powershell -Command "Expand-Archive ./jom.zip"
+    powershell -Command "Expand-Archive -LiteralPath ./jom.zip -DestinationPath ./jom -ErrorAction Stop"
+    if not exist jom\\jom.exe exit /b 1
     del jom.zip
 """, 'ThirdParty')
 
@@ -725,14 +726,14 @@ win64:
 winarm:
     perl Configure no-shared no-tests debug-VC-WIN64-ARM /FS
 win:
-    jom -j%NUMBER_OF_PROCESSORS% build_libs
+    "%THIRDPARTY_DIR%\\jom\\jom.exe" -j%NUMBER_OF_PROCESSORS% build_libs
     mkdir out.dbg
     move libcrypto.lib out.dbg
     move libssl.lib out.dbg
     move ossl_static.pdb out.dbg
 release:
     move out.dbg\\ossl_static.pdb out.dbg\\ossl_static
-    jom clean
+    "%THIRDPARTY_DIR%\\jom\\jom.exe" clean
     move out.dbg\\ossl_static out.dbg\\ossl_static.pdb
 win32_release:
     perl Configure no-shared no-tests VC-WIN32 /FS
@@ -741,7 +742,7 @@ win64_release:
 winarm_release:
     perl Configure no-shared no-tests VC-WIN64-ARM /FS /Gs4096
 win_release:
-    jom -j%NUMBER_OF_PROCESSORS% build_libs
+    "%THIRDPARTY_DIR%\\jom\\jom.exe" -j%NUMBER_OF_PROCESSORS% build_libs
     mkdir out
     move libcrypto.lib out
     move libssl.lib out

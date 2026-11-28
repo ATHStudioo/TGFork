@@ -15,10 +15,12 @@ BUILD = REPO / 'Telegram' / 'build'
 FILE_TYPES = {'.lib', '.a', '.exe', '.dll', '.h', '.hpp', '.inc', '.cmake', '.pc'}
 
 
-def files(directory):
+def files(directory, include_empty=False):
     for parent, folders, names in os.walk(directory):
         if '.git' in folders:
             folders.remove('.git')
+        if include_empty and not folders and not names:
+            yield Path(parent)
         for name in names:
             if name != '.git':
                 yield Path(parent) / name
@@ -58,12 +60,16 @@ def main():
         'skip-release', 'silent', *stages,
     ], check=True)
 
+    if 'msys64' in stages:
+        for relative in ('tmp', 'dev/shm', 'dev/mqueue'):
+            (TOOLS / 'msys64' / relative).mkdir(parents=True, exist_ok=True)
+
     paths = []
     for stage in stages:
         if stage == 'rust':
             continue
         if (TOOLS / stage).is_dir():
-            paths.extend(files(TOOLS / stage))
+            paths.extend(files(TOOLS / stage, include_empty=True))
         elif (LIBS / stage).is_dir():
             outputs = files(LIBS / stage)
             if stage in {'gas-preprocessor', 'nv-codec-headers', 'patches', 'qt6_windows7'}:
