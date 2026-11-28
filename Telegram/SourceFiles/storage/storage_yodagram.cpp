@@ -7,14 +7,18 @@
 #include "data/data_photo_media.h"
 #include "history/history.h"
 #include "history/history_item.h"
+#include "rpl/variable.h"
 #include "storage/details/storage_file_utilities.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QCryptographicHash>
+#include <QtCore/QDateTime>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QSaveFile>
 #include <sqlite3.h>
+
+#include <future>
 
 namespace Storage {
 namespace {
@@ -40,11 +44,17 @@ bool Execute(sqlite3 *db, const char *sql) {
 } // namespace
 
 struct YodagramArchive::State {
+	struct Pending {
+		YodagramMessage message;
+		QByteArray media;
+	};
+	using PendingBatch = base::flat_map<FullMsgId, Pending>;
+
 	explicit State(Account &owner)
-	: account(owner)
-	, path(account.basePath() + u"yodagram/"_q)
+	: localKey(owner.peekLegacyLocalKey())
+	, path(owner.basePath() + u"yodagram/"_q)
 	, mediaPath(path + u"media/"_q)
-	, flushTimer([=, this] { flush(); }) {
+	, flushTimer([=, this] { writeInBackground(); }) {
 		details::FileReadDescriptor file;
 		if (!key() || !details::ReadEncryptedFile(
 				file, u"options"_q, path, key())) {
@@ -86,7 +96,7 @@ struct YodagramArchive::State {
 	}
 
 	MTP::AuthKeyPtr key() const {
-		return account.peekLegacyLocalKey();
+		return localKey;
 	}
 
 	void normalize() {
@@ -102,7 +112,7 @@ struct YodagramArchive::State {
 		if (!key() || !QDir().mkpath(path)) {
 			return;
 		}
-		details::EncryptedDescriptor data;
+		details::EncryptedDescriptor data(0);
 		data.stream << quint32(2) << options.enabled << options.allChats
 			<< options.screenshots << options.color << options.opacity
 			<< options.mediaTypes << options.messageMiB << options.mediaMiB
@@ -133,7 +143,8 @@ struct YodagramArchive::State {
 				"PRAGMA secure_delete=FAST;"
 				"CREATE TABLE IF NOT EXISTS messages("
 				"peer INTEGER NOT NULL, id INTEGER NOT NULL,"
-				"date INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,"
+				"date INTEGER NOT NULL, thread INTEGER NOT NULL,"
+				" deleted INTEGER NOT NULL DEFAULT 0,"
 				"payload BLOB NOT NULL, body BLOB, media BLOB, kind INTEGER NOT NULL,"
 				" PRIMARY KEY(peer,id));"
 				"CREATE INDEX IF NOT EXISTS message_lookup ON messages(id);"
@@ -194,7 +205,7 @@ struct YodagramArchive::State {
 		const auto hash = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
 		const auto name = mediaPath + QString::fromLatin1(hash.toHex());
 		if (!QFileInfo::exists(name)) {
-			details::EncryptedDescriptor data;
+			details::EncryptedDescriptor data(uint32(bytes.size()) + 4);
 			data.stream << bytes;
 			const auto encrypted = details::PrepareEncrypted(data, key());
 			auto file = QSaveFile(name);
@@ -220,14 +231,17 @@ struct YodagramArchive::State {
 		if (!unlink || !erase || hash.size() != 32) {
 			return false;
 		}
+		const auto path = mediaPath + QString::fromLatin1(hash.toHex());
+		if (QFileInfo::exists(path) && !QFile::remove(path)) {
+			return false;
+		}
 		for (const auto statement : { unlink.get(), erase.get() }) {
 			sqlite3_bind_blob(statement, 1, hash.constData(), int(hash.size()), SQLITE_TRANSIENT);
 			if (sqlite3_step(statement) != SQLITE_DONE) {
 				return false;
 			}
 		}
-		return QFile::remove(mediaPath + QString::fromLatin1(hash.toHex()))
-			|| !QFileInfo::exists(mediaPath + QString::fromLatin1(hash.toHex()));
+		return true;
 	}
 
 	void trimMedia() {
@@ -260,39 +274,71 @@ struct YodagramArchive::State {
 		}
 	}
 
-	void flush() {
-		flushTimer.cancel();
+	void waitForWriter() {
+		if (writer.valid()) {
+			writer.wait();
+		}
+	}
+
+	void writeInBackground() {
 		if (pending.empty()) {
 			return;
 		}
-		if (!open() || !Execute(db, "BEGIN IMMEDIATE")) {
+		if (writer.valid()
+			&& writer.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+			flushTimer.callOnce(100);
+			return;
+		}
+		auto batch = std::make_shared<PendingBatch>(
+			std::exchange(pending, PendingBatch()));
+		pendingMediaBytes = 0;
+		try {
+			writer = std::async(std::launch::async,
+				[this, batch] { writeBatch(*batch); });
+		} catch (const std::system_error &) {
+			writeBatch(*batch);
+		}
+	}
+
+	void flush() {
+		flushTimer.cancel();
+		waitForWriter();
+		if (!pending.empty()) {
+			writeBatch(pending);
 			pending.clear();
 			pendingMediaBytes = 0;
+		}
+	}
+
+	void writeBatch(const PendingBatch &batch) {
+		if (!open() || !Execute(db, "BEGIN IMMEDIATE")) {
 			return;
 		}
 		const auto statement = Prepare(db, "INSERT INTO messages"
-			"(peer,id,date,payload,body,media,kind) VALUES(?1,?2,?3,?4,?5,?6,?7)"
+			"(peer,id,date,payload,body,media,kind,thread)"
+			" VALUES(?1,?2,?3,?4,?5,?6,?7,?8)"
 			" ON CONFLICT(peer,id) DO UPDATE SET"
 			" payload=excluded.payload, body=excluded.body,"
 			" media=CASE WHEN messages.kind=excluded.kind"
 			" THEN coalesce(excluded.media,messages.media) ELSE excluded.media END,"
-			" kind=excluded.kind WHERE deleted=0");
-		for (const auto &entry : pending) {
-			if (!statement) {
-				break;
-			}
+			" kind=excluded.kind, thread=excluded.thread WHERE deleted=0");
+		if (!statement) {
+			Execute(db, "ROLLBACK");
+			return;
+		}
+		for (const auto &[id, entry] : batch) {
 			const auto &message = entry.message;
-			details::EncryptedDescriptor data;
+			details::EncryptedDescriptor data(0);
 			data.stream << quint64(message.author.value)
 				<< message.outgoing << message.mime
 				<< message.width << message.height << message.duration;
 			const auto blob = details::PrepareEncrypted(data, key());
-			details::EncryptedDescriptor body;
+			details::EncryptedDescriptor body(uint32(message.text.size()) * 2 + 4);
 			body.stream << message.text;
 			const auto text = details::PrepareEncrypted(body, key());
 			const auto hash = saveMedia(entry.media, message.media);
-			sqlite3_bind_int64(statement.get(), 1, message.id.peer.value);
-			sqlite3_bind_int64(statement.get(), 2, message.id.msg.bare);
+			sqlite3_bind_int64(statement.get(), 1, id.peer.value);
+			sqlite3_bind_int64(statement.get(), 2, id.msg.bare);
 			sqlite3_bind_int(statement.get(), 3, message.date);
 			sqlite3_bind_blob(statement.get(), 4, blob.constData(),
 				int(blob.size()), SQLITE_TRANSIENT);
@@ -305,20 +351,21 @@ struct YodagramArchive::State {
 					int(hash.size()), SQLITE_TRANSIENT);
 			}
 			sqlite3_bind_int(statement.get(), 7, int(message.media));
+			sqlite3_bind_int64(statement.get(), 8, message.topic.bare);
 			if (sqlite3_step(statement.get()) != SQLITE_DONE) {
-				break;
+				sqlite3_reset(statement.get());
+				Execute(db, "ROLLBACK");
+				return;
 			}
 			sqlite3_reset(statement.get());
 		}
-		pending.clear();
-		pendingMediaBytes = 0;
 		if (!Execute(db, "COMMIT")) {
 			Execute(db, "ROLLBACK");
 		}
 		trim();
 	}
 
-	Account &account;
+	const MTP::AuthKeyPtr localKey;
 	const QString path;
 	const QString mediaPath;
 	base::Timer flushTimer;
@@ -326,11 +373,8 @@ struct YodagramArchive::State {
 	YodagramOptions options;
 	base::flat_map<PeerId, YodagramChatOptions> chats;
 	rpl::variable<bool> screenshots = false;
-	struct Pending {
-		YodagramMessage message;
-		QByteArray media;
-	};
-	std::vector<Pending> pending;
+	PendingBatch pending;
+	std::future<void> writer;
 	qint64 pendingMediaBytes = 0;
 	qint64 nextExpiryCheck = 0;
 };
@@ -396,19 +440,20 @@ bool YodagramArchive::canRemember(const HistoryItem &item) const {
 		&& (!item.media() || !item.media()->ttlSeconds());
 }
 
-void YodagramArchive::remember(HistoryItem &item, bool allowPrefetch) {
+bool YodagramArchive::remember(HistoryItem &item, bool allowPrefetch) {
 	if (!canRemember(item)) {
-		return;
+		return false;
 	}
+	const auto peer = item.history()->peer;
 	auto message = YodagramMessage{
 		.id = item.fullId(),
 		.author = item.author()->id,
 		.date = item.date(),
+		.topic = peer->isForum() ? item.topicRootId() : item.replyToTop(),
 		.text = item.originalText().text.left(kMaxText),
 		.outgoing = item.out(),
 	};
 	auto bytes = QByteArray();
-	const auto peer = item.history()->peer;
 	const auto limit = (peer->isUser()
 		? _state->options.privateMiB : _state->options.groupMiB) * kMiB;
 	const auto wants = [&](YodagramMedia type) {
@@ -462,18 +507,26 @@ void YodagramArchive::remember(HistoryItem &item, bool allowPrefetch) {
 		}
 	}
 	if (message.text.isEmpty() && message.media == YodagramMedia::None) {
-		return;
+		return false;
 	}
-	if (bytes.size() > limit) {
+	if (bytes.size() > limit || _state->pendingMediaBytes >= 24 * kMiB) {
 		bytes.clear();
 	}
-	_state->pendingMediaBytes += bytes.size();
-	_state->pending.push_back({ std::move(message), std::move(bytes) });
-	if (_state->pending.size() >= 128 || _state->pendingMediaBytes >= 24 * kMiB) {
+	const auto id = message.id;
+	auto &pending = _state->pending[id];
+	if (!bytes.isEmpty() || pending.message.media != message.media) {
+		_state->pendingMediaBytes += bytes.size() - pending.media.size();
+		pending.media = std::move(bytes);
+	}
+	pending.message = std::move(message);
+	if (_state->pending.size() >= 4096) {
 		_state->flush();
+	} else if (_state->pending.size() >= 128 || _state->pendingMediaBytes >= 24 * kMiB) {
+		_state->writeInBackground();
 	} else if (!_state->flushTimer.isActive()) {
 		_state->flushTimer.callOnce(400);
 	}
+	return true;
 }
 
 void YodagramArchive::markDeleted(PeerId peer, std::span<const MsgId> ids) {
@@ -505,20 +558,25 @@ void YodagramArchive::markDeleted(PeerId peer, std::span<const MsgId> ids) {
 std::vector<YodagramMessage> YodagramArchive::deleted(
 		PeerId peer,
 		TimeId first,
-		TimeId last) {
+		TimeId last,
+		MsgId topic) {
 	auto result = std::vector<YodagramMessage>();
+	_state->waitForWriter();
 	if (!enabled() || !_state->open()) {
 		return result;
 	}
 	const auto statement = Prepare(_state->db,
-		"SELECT id,date,payload,media,kind,body FROM messages WHERE peer=?1 AND deleted!=0"
-		" AND date BETWEEN ?2 AND ?3 ORDER BY date DESC,id DESC LIMIT 250");
+		"SELECT id,date,payload,media,kind,body,thread FROM messages"
+		" WHERE peer=?1 AND deleted>=unixepoch()-?5 AND date BETWEEN ?2 AND ?3"
+		" AND (?4=0 OR thread=?4) ORDER BY date DESC,id DESC LIMIT 250");
 	if (!statement) {
 		return result;
 	}
 	sqlite3_bind_int64(statement.get(), 1, peer.value);
 	sqlite3_bind_int(statement.get(), 2, first);
 	sqlite3_bind_int(statement.get(), 3, last);
+	sqlite3_bind_int64(statement.get(), 4, topic.bare);
+	sqlite3_bind_int(statement.get(), 5, _state->options.days * 86400);
 	while (sqlite3_step(statement.get()) == SQLITE_ROW) {
 		const auto size = sqlite3_column_bytes(statement.get(), 2);
 		if (size <= 0 || size > 2 * kMaxText + 2048) {
@@ -535,6 +593,7 @@ std::vector<YodagramMessage> YodagramArchive::deleted(
 		auto item = YodagramMessage {
 			.id = { peer, MsgId(sqlite3_column_int64(statement.get(), 0)) },
 			.date = sqlite3_column_int(statement.get(), 1),
+			.topic = MsgId(sqlite3_column_int64(statement.get(), 6)),
 		};
 		plain.stream >> author >> item.outgoing >> item.mime
 			>> item.width >> item.height >> item.duration;
@@ -581,6 +640,7 @@ QByteArray YodagramArchive::mediaBytes(const QByteArray &hash) const {
 
 std::array<qint64, 4> YodagramArchive::mediaSizes() const {
 	auto result = std::array<qint64, 4>{};
+	_state->waitForWriter();
 	if (QFileInfo::exists(_state->path + u"messages.sqlite"_q) && _state->open()) {
 		const auto statement = Prepare(_state->db,
 			"SELECT kind,sum(bytes) FROM media_files GROUP BY kind");

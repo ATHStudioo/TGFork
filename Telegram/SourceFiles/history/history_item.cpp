@@ -4116,6 +4116,9 @@ bool HistoryItem::computeDropForwardedInfo() const {
 }
 
 bool HistoryItem::inThread(MsgId rootId) const {
+	if (yodagramOriginalId()) {
+		return _yodagramTopic == rootId;
+	}
 	return (replyToTop() == rootId)
 		|| (topicRootId() == rootId);
 }

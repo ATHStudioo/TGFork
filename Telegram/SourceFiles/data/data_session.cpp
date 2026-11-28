@@ -3397,8 +3397,7 @@ void Session::recordYodagramDeletion(
 		ids.emplace_back(id.v);
 	}
 	for (const auto &item : items) {
-		if (archive.canRemember(*item)) {
-			archive.remember(*item);
+		if (archive.remember(*item) && archive.shows(*item->history()->peer)) {
 			item->suppressYodagramRemovalAnimation();
 		}
 	}

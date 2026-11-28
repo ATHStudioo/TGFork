@@ -355,8 +355,9 @@ public:
 	[[nodiscard]] MsgId yodagramOriginalId() const {
 		return _yodagramOriginalId;
 	}
-	void setYodagramOriginalId(MsgId id) {
+	void setYodagramOriginalId(MsgId id, MsgId topic) {
 		_yodagramOriginalId = id;
+		_yodagramTopic = topic;
 	}
 	void setYodagramMediaView(std::shared_ptr<void> view) {
 		_yodagramMediaView = std::move(view);
@@ -847,6 +848,7 @@ private:
 	TimeId _date = 0;
 	TimeId _ttlDestroyAt = 0;
 	MsgId _yodagramOriginalId;
+	MsgId _yodagramTopic;
 	std::shared_ptr<void> _yodagramMediaView;
 	bool _yodagramSuppressRemovalAnimation = false;
 	int _boostsApplied = 0;

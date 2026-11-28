@@ -4267,10 +4267,15 @@ void History::insertMessageToBlocks(not_null<HistoryItem*> item) {
 	}
 
 	const auto itemDate = item->date();
+	const auto original = item->yodagramOriginalId();
 	for (auto blockIndex = blocks.size(); blockIndex > 0;) {
 		const auto &block = blocks[--blockIndex];
 		for (auto itemIndex = block->messages.size(); itemIndex > 0;) {
-			if (block->messages[--itemIndex]->data()->date() <= itemDate) {
+			const auto before = block->messages[--itemIndex]->data();
+			const auto beforeOriginal = before->yodagramOriginalId();
+			const auto beforeId = beforeOriginal ? beforeOriginal : before->id;
+			if (before->date() < itemDate
+				|| (before->date() == itemDate && (!original || beforeId < original))) {
 				++itemIndex;
 				addNewInTheMiddle(item, blockIndex, itemIndex);
 				const auto lastDate = chatListTimeId();
@@ -4290,7 +4295,8 @@ void History::insertMessageToBlocks(not_null<HistoryItem*> item) {
 }
 
 void History::refreshYodagramMessages() {
-	if (isEmpty() && (!loadedAtTop() || !loadedAtBottom())) {
+	if (!showsYodagramMessages()
+		|| (isEmpty() && (!loadedAtTop() || !loadedAtBottom()))) {
 		return;
 	}
 	const auto first = loadedAtTop() ? TimeId(0)
@@ -4311,7 +4317,11 @@ void History::refreshYodagramMessages() {
 	}
 }
 
-void History::loadYodagramMessages(TimeId first, TimeId last) {
+bool History::showsYodagramMessages() const {
+	return session().local().yodagram().shows(*peer);
+}
+
+void History::loadYodagramMessages(TimeId first, TimeId last, MsgId topic) {
 	auto &archive = session().local().yodagram();
 	if (!archive.shows(*peer)) {
 		return;
@@ -4322,7 +4332,7 @@ void History::loadYodagramMessages(TimeId first, TimeId last) {
 			existing.emplace(original);
 		}
 	}
-	for (const auto &record : archive.deleted(peer->id, first, last)) {
+	for (const auto &record : archive.deleted(peer->id, first, last, topic)) {
 		if (existing.contains(record.id.msg)
 			|| owner().message(record.id)) {
 			continue;
@@ -4336,7 +4346,9 @@ void History::loadYodagramMessages(TimeId first, TimeId last) {
 			.from = record.author,
 			.date = record.date,
 		};
-		const auto mediaId = (uint64(1) << 63) | uint64(id.bare);
+		const auto mediaId = (uint64(1) << 63)
+			| ((peer->id.value * 0x5BAD12F159A6B8BDULL
+				+ uint64(record.id.msg.bare)) & 0x7FFFFFFFFFFFFFFFULL);
 		const auto bytes = archive.mediaBytes(record.digest);
 		auto text = TextWithEntities{ record.text };
 		auto item = (HistoryItem*)nullptr;
@@ -4384,7 +4396,7 @@ void History::loadYodagramMessages(TimeId first, TimeId last) {
 			}
 			item = makeMessage(std::move(fields), text, MTP_messageMediaEmpty());
 		}
-		item->setYodagramOriginalId(record.id.msg);
+		item->setYodagramOriginalId(record.id.msg, record.topic);
 	}
 }
 

@@ -229,6 +229,15 @@ rpl::producer<MessagesSlice> RepliesList::source(
 }
 
 void RepliesList::appendClientSideMessages(MessagesSlice &slice) {
+	const auto &owner = _history->owner();
+	const auto first = slice.ids.empty() ? nullptr : owner.message(slice.ids.front());
+	const auto last = slice.ids.empty() ? nullptr : owner.message(slice.ids.back());
+	if ((first && last) || (slice.skippedBefore == 0 && slice.skippedAfter == 0)) {
+		_history->loadYodagramMessages(
+			(slice.skippedBefore == 0) ? TimeId(0) : first->date(),
+			(slice.skippedAfter == 0) ? std::numeric_limits<TimeId>::max() : last->date(),
+			_rootId);
+	}
 	const auto &messages = _history->clientSideMessages();
 	if (messages.empty()) {
 		return;
@@ -238,7 +247,8 @@ void RepliesList::appendClientSideMessages(MessagesSlice &slice) {
 		}
 		slice.ids.reserve(messages.size());
 		for (const auto &item : messages) {
-			if (!item->inThread(_rootId)) {
+			if (!item->inThread(_rootId)
+				|| (item->yodagramOriginalId() && !_history->showsYodagramMessages())) {
 				continue;
 			}
 			slice.ids.push_back(item->fullId());
@@ -246,7 +256,6 @@ void RepliesList::appendClientSideMessages(MessagesSlice &slice) {
 		ranges::sort(slice.ids);
 		return;
 	}
-	const auto &owner = _history->owner();
 	auto dates = std::vector<TimeId>();
 	dates.reserve(slice.ids.size());
 	for (const auto &id : slice.ids) {
@@ -256,7 +265,9 @@ void RepliesList::appendClientSideMessages(MessagesSlice &slice) {
 		dates.push_back(message->date());
 	}
 	for (const auto &item : messages) {
-		if (!item->inThread(_rootId)) {
+		if (!item->inThread(_rootId)
+			|| (item->yodagramOriginalId() && (!_history->showsYodagramMessages()
+				|| (last && slice.skippedAfter != 0 && item->date() > last->date())))) {
 			continue;
 		}
 		const auto date = item->date();

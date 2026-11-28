@@ -1,8 +1,10 @@
 #pragma once
 
 #include "data/data_msg_id.h"
+#include "rpl/producer.h"
 #include <QtGui/QColor>
 
+#include <array>
 #include <span>
 
 class HistoryItem;
@@ -37,6 +39,7 @@ struct YodagramMessage {
 	FullMsgId id;
 	PeerId author;
 	TimeId date = 0;
+	MsgId topic;
 	QString text;
 	bool outgoing = false;
 	YodagramMedia media = YodagramMedia::None;
@@ -60,12 +63,13 @@ public:
 	[[nodiscard]] bool shows(const PeerData &peer) const;
 	[[nodiscard]] rpl::producer<bool> screenshotsAllowed() const;
 	[[nodiscard]] bool canRemember(const HistoryItem &item) const;
-	void remember(HistoryItem &item, bool allowPrefetch = false);
+	bool remember(HistoryItem &item, bool allowPrefetch = false);
 	void markDeleted(PeerId peer, std::span<const MsgId> ids);
 	[[nodiscard]] std::vector<YodagramMessage> deleted(
 		PeerId peer,
 		TimeId first,
-		TimeId last);
+		TimeId last,
+		MsgId topic = {});
 	[[nodiscard]] QByteArray mediaBytes(const QByteArray &hash) const;
 	[[nodiscard]] std::array<qint64, 4> mediaSizes() const;
 	bool clearMedia(PeerId peer = {}, YodagramMedia type = {});

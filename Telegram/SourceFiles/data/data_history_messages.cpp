@@ -58,7 +58,8 @@ struct HistoryMessagesAround {
 		not_null<History*> history) {
 	auto result = std::vector<not_null<HistoryItem*>>();
 	for (const auto &item : history->clientSideMessages()) {
-		if (item->history() != history) {
+		if (item->history() != history
+			|| (item->yodagramOriginalId() && !history->showsYodagramMessages())) {
 			continue;
 		}
 		result.push_back(item);
@@ -210,11 +211,16 @@ void AppendHistoryClientSideMessages(
 	}
 	auto messages = HistoryClientSideMessages(history);
 	messages.insert(end(messages), begin(confirmed), end(confirmed));
+	const auto lastServerDate = dates.empty() ? TimeId(0) : dates.back();
 	for (const auto &item : messages) {
 		if (ranges::find(slice->ids, item->fullId()) != end(slice->ids)) {
 			continue;
 		}
 		const auto date = item->date();
+		if (item->yodagramOriginalId() && slice->skippedAfter != 0
+			&& date > lastServerDate) {
+			continue;
+		}
 		if (dates.empty()) {
 			dates.push_back(date);
 			slice->ids.push_back(item->fullId());
