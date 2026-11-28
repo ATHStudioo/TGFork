@@ -440,11 +440,10 @@ void BuildSectionButtons(SectionBuilder &builder) {
 		.keywords = { u"performance"_q, u"proxy"_q, u"experimental"_q },
 	});
 
-	builder.addButton({
-		.id = u"main/yodagram"_q,
+	builder.addSectionButton({
 		.title = rpl::single(u"Yodagram"_q),
+		.targetSection = YodagramId(),
 		.icon = { &st::menuIconManage },
-		.onClick = [=] { ShowYodagramSettings(controller); },
 		.keywords = { u"deleted messages"_q, u"archive"_q },
 	});
 

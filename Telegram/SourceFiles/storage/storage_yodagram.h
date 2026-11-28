@@ -27,6 +27,8 @@ struct YodagramOptions {
 	int privateMiB = 10;
 	int groupMiB = 5;
 	int days = 30;
+
+	friend bool operator==(const YodagramOptions&, const YodagramOptions&) = default;
 };
 
 struct YodagramChatOptions {
