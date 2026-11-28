@@ -2,6 +2,11 @@ name: Fork Windows x64
 
 on:
   workflow_dispatch:
+    inputs:
+      test_api:
+        description: Use Telegram's sample API for a compile-only build
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -11,7 +16,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check-api:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate Telegram API credentials
+        if: '!inputs.test_api'
+        env:
+          API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          if [[ ! "$API_ID" =~ ^[1-9][0-9]{0,9}$ || "$API_ID" == 17349 || ! "$API_HASH" =~ ^[[:xdigit:]]{32}$ ]]; then
+            echo "::error::Set TELEGRAM_API_ID and TELEGRAM_API_HASH in the repository's Actions secrets. Use credentials from my.telegram.org."
+            exit 1
+          fi
+
   tools:
+    needs: check-api
     uses: ./.github/workflows/fork-windows-job.yml
     with:
       group: tools
@@ -95,3 +115,7 @@ jobs:
     with:
       group: telegram
       prerequisites: deps-*
+      test-api: ${{ inputs.test_api }}
+    secrets:
+      TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+      TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}

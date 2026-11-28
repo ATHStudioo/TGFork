@@ -12,6 +12,14 @@ on:
       prerequisites:
         type: string
         default: ''
+      test-api:
+        type: boolean
+        default: false
+    secrets:
+      TELEGRAM_API_ID:
+        required: false
+      TELEGRAM_API_HASH:
+        required: false
 
 permissions:
   contents: read
@@ -71,7 +79,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/deps-${{ inputs.group }}.tar.gz
-          key: win-x64-${{ inputs.group }}-${{ steps.sdk.outputs.version }}-${{ steps.abi.outputs.version }}-${{ hashFiles('tdesktop/Telegram/build/prepare/**', 'tdesktop/Telegram/build/qt_version.py', 'tdesktop/.github/workflows/fork-windows*.yml', 'tdesktop/.github/scripts/fork-windows.py') }}
+          key: win-x64-v2-${{ inputs.group }}-${{ steps.sdk.outputs.version }}-${{ steps.abi.outputs.version }}-${{ hashFiles('tdesktop/Telegram/build/prepare/**', 'tdesktop/Telegram/build/qt_version.py', 'tdesktop/.github/scripts/fork-windows.py') }}-${{ inputs.stages }}-${{ inputs.prerequisites }}
 
       - name: Free runner disk space
         if: steps.cache.outputs.cache-hit != 'true' && (inputs.group == 'qt' || inputs.group == 'webrtc' || inputs.group == 'telegram')
@@ -131,22 +139,32 @@ jobs:
         if: inputs.group == 'telegram'
         run: rustup component add rust-src
 
-      - name: Configure and build Telegram Desktop
+      - name: Configure and build Yodagram
         if: inputs.group == 'telegram'
         shell: cmd
         working-directory: tdesktop/Telegram
+        env:
+          API_TEST: ${{ inputs.test-api && 'ON' || 'OFF' }}
+          API_ID: ${{ !inputs.test-api && secrets.TELEGRAM_API_ID || '0' }}
+          API_HASH: ${{ !inputs.test-api && secrets.TELEGRAM_API_HASH || '' }}
         run: |
-          call configure.bat -G "Ninja Multi-Config" -D TDESKTOP_API_TEST=ON ^
+          call configure.bat -G "Ninja Multi-Config" -D TDESKTOP_API_TEST=%API_TEST% ^
+            -D TDESKTOP_API_ID=%API_ID% -D TDESKTOP_API_HASH=%API_HASH% ^
             -D CMAKE_CONFIGURATION_TYPES=Debug -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= ^
             -D DESKTOP_APP_ENABLE_LTO=OFF -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
             -D DESKTOP_APP_DISABLE_CRASH_REPORTS=OFF || exit /b 1
           cmake --build ..\out --config Debug --target Telegram
 
-      - name: Upload Telegram Desktop
+      - name: Name the Windows executable
+        if: inputs.group == 'telegram'
+        shell: pwsh
+        run: Rename-Item -LiteralPath tdesktop/out/Debug/Telegram.exe -NewName Yodagram.exe
+
+      - name: Upload Yodagram
         if: inputs.group == 'telegram'
         uses: actions/upload-artifact@v7
         with:
-          name: Telegram-Windows-x64-Debug
-          path: tdesktop/out/Debug/Telegram.exe
+          name: ${{ inputs.test-api && 'Yodagram-Windows-x64-Test-API' || 'Yodagram-Windows-x64-Debug' }}
+          path: tdesktop/out/Debug/Yodagram.exe
           if-no-files-found: error
           retention-days: 14
