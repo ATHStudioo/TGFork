@@ -566,7 +566,7 @@ std::vector<YodagramMessage> YodagramArchive::deleted(
 		return result;
 	}
 	const auto statement = Prepare(_state->db,
-		"SELECT id,date,payload,media,kind,body,thread FROM messages"
+		"SELECT id,date,payload,media,kind,body,thread,deleted FROM messages"
 		" WHERE peer=?1 AND deleted>=unixepoch()-?5 AND date BETWEEN ?2 AND ?3"
 		" AND (?4=0 OR thread=?4) ORDER BY date DESC,id DESC LIMIT 250");
 	if (!statement) {
@@ -594,6 +594,7 @@ std::vector<YodagramMessage> YodagramArchive::deleted(
 			.id = { peer, MsgId(sqlite3_column_int64(statement.get(), 0)) },
 			.date = sqlite3_column_int(statement.get(), 1),
 			.topic = MsgId(sqlite3_column_int64(statement.get(), 6)),
+			.deletedAt = sqlite3_column_int(statement.get(), 7),
 		};
 		plain.stream >> author >> item.outgoing >> item.mime
 			>> item.width >> item.height >> item.duration;

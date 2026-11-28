@@ -40,6 +40,7 @@ struct YodagramMessage {
 	PeerId author;
 	TimeId date = 0;
 	MsgId topic;
+	TimeId deletedAt = 0;
 	QString text;
 	bool outgoing = false;
 	YodagramMedia media = YodagramMedia::None;

@@ -1,6 +1,7 @@
 #include "settings/sections/settings_yodagram.h"
 
 #include "data/data_histories.h"
+#include "data/data_peer.h"
 #include "data/data_session.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
@@ -51,15 +52,19 @@ void ShowArchived(
 	controller->show(Box([=](not_null<Ui::GenericBox*> box) {
 		box->setTitle(rpl::single(u"Recently deleted"_q));
 		box->setWidth(st::boxWideWidth);
-		const auto entries = session->local().yodagram().deleted(
-			peer, 0, std::numeric_limits<TimeId>::max());
+		const auto chat = session->data().peerLoaded(peer);
+		const auto entries = (chat && chat->allowsForwarding() && !chat->messagesTTL())
+			? session->local().yodagram().deleted(peer, 0, std::numeric_limits<TimeId>::max())
+			: std::vector<Storage::YodagramMessage>();
 		auto shown = 0;
 		for (const auto &entry : entries) {
 			if (!search.isEmpty() && !entry.text.contains(search, Qt::CaseInsensitive)) {
 				continue;
 			}
 			const auto date = QDateTime::fromSecsSinceEpoch(entry.date);
-			const auto text = date.toString(Qt::ISODate) + u"\n"_q
+			const auto deleted = QDateTime::fromSecsSinceEpoch(entry.deletedAt);
+			const auto text = u"%1 · Deleted %2\n"_q.arg(
+				date.toString(Qt::ISODate), deleted.toString(Qt::ISODate))
 				+ (entry.text.isEmpty() ? u"Media"_q : entry.text);
 			box->addRow(object_ptr<Ui::FlatLabel>(box, text, st::boxLabel),
 				st::boxRowPadding);
@@ -138,10 +143,11 @@ void ShowYodagramSettings(
 				[=](bool value) { change(&ChatOptions::prefetch, value); });
 			Button(box, u"Recently deleted"_q, [=] { ShowArchived(controller, peer, {}); });
 			Button(box, u"Search deleted messages"_q, [=] {
+				const auto weak = base::make_weak(box);
 				auto ok = false;
 				const auto query = QInputDialog::getText(box, u"Yodagram"_q,
 					u"Text to find"_q, QLineEdit::Normal, {}, &ok);
-				if (ok) {
+				if (ok && weak) {
 					ShowArchived(controller, peer, query.trimmed());
 				}
 			});
@@ -157,19 +163,21 @@ void ShowYodagramSettings(
 			toggle(u"Allow screenshots of protected chats and posts"_q,
 				&ArchiveOptions::screenshots);
 			Button(box, u"Marker color"_q, [=] {
+				const auto weak = base::make_weak(box);
 				const auto color = QColorDialog::getColor(QColor::fromRgba(
 					session->local().yodagram().options().color), box);
-				if (color.isValid()) {
+				if (color.isValid() && weak) {
 					update([=](ArchiveOptions &options) { options.color = color.rgba(); });
 				}
 			});
 			const auto number = [&](QString title, int ArchiveOptions::*field,
 					int min, int max) {
 				Button(box, title, [=] {
+					const auto weak = base::make_weak(box);
 					auto ok = false;
 					const auto value = QInputDialog::getInt(box, u"Yodagram"_q, title,
 						session->local().yodagram().options().*field, min, max, 1, &ok);
-					if (ok) {
+					if (ok && weak) {
 						update([=](ArchiveOptions &options) { options.*field = value; });
 						sizes();
 					}

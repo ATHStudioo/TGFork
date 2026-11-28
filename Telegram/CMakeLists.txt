@@ -43,6 +43,7 @@ FetchContent_Declare(yodagram_sqlite
 )
 FetchContent_MakeAvailable(yodagram_sqlite)
 add_library(yodagram_sqlite STATIC "${yodagram_sqlite_SOURCE_DIR}/sqlite3.c")
+init_target(yodagram_sqlite "(external)")
 target_include_directories(yodagram_sqlite PUBLIC "${yodagram_sqlite_SOURCE_DIR}")
 target_compile_definitions(yodagram_sqlite PRIVATE SQLITE_OMIT_LOAD_EXTENSION)
 target_link_libraries(Telegram PRIVATE yodagram_sqlite)

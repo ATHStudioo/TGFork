@@ -186,7 +186,15 @@ void DeleteMessagesBox::prepare() {
 			: tr::lng_selected_delete_sure(tr::now, lt_count, _ids.size());
 		if (const auto peer = checkFromSinglePeer()) {
 			auto count = int(_ids.size());
-			if (hasScheduledMessages()
+			const auto archiveOnly = ranges::all_of(_ids, [&](FullMsgId id) {
+				const auto item = _session->data().message(id);
+				return item && bool(item->yodagramOriginalId());
+			});
+			if (archiveOnly) {
+				appendDetails({
+					tr::lng_delete_for_me_hint(tr::now, lt_count, count)
+				});
+			} else if (hasScheduledMessages()
 				|| hasWelcomeTemplateMessages()
 				|| hasSavedMusicMessages()) {
 			} else if (auto revoke = revokeText(peer)) {
