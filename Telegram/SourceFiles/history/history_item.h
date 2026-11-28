@@ -352,6 +352,21 @@ public:
 	[[nodiscard]] bool isLocal() const {
 		return _flags & MessageFlag::Local;
 	}
+	[[nodiscard]] MsgId yodagramOriginalId() const {
+		return _yodagramOriginalId;
+	}
+	void setYodagramOriginalId(MsgId id) {
+		_yodagramOriginalId = id;
+	}
+	void setYodagramMediaView(std::shared_ptr<void> view) {
+		_yodagramMediaView = std::move(view);
+	}
+	[[nodiscard]] bool yodagramSuppressRemovalAnimation() const {
+		return _yodagramSuppressRemovalAnimation;
+	}
+	void suppressYodagramRemovalAnimation() {
+		_yodagramSuppressRemovalAnimation = true;
+	}
 	[[nodiscard]] bool isEphemeral() const {
 		return _flags & MessageFlag::Ephemeral;
 	}
@@ -831,6 +846,9 @@ private:
 
 	TimeId _date = 0;
 	TimeId _ttlDestroyAt = 0;
+	MsgId _yodagramOriginalId;
+	std::shared_ptr<void> _yodagramMediaView;
+	bool _yodagramSuppressRemovalAnimation = false;
 	int _boostsApplied = 0;
 	int _starsPaid = 0;
 	BusinessShortcutId _shortcutId = 0;

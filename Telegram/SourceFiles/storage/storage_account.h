@@ -46,6 +46,7 @@ struct FileReadDescriptor;
 } // namespace details
 
 class EncryptionKey;
+class YodagramArchive;
 
 using FileKey = quint64;
 
@@ -92,6 +93,7 @@ public:
 	[[nodiscard]] QString basePath() const {
 		return _basePath;
 	}
+	[[nodiscard]] YodagramArchive &yodagram();
 
 	[[nodiscard]] MTP::AuthKeyPtr peekLegacyLocalKey() const {
 		return _localKey;
@@ -344,6 +346,7 @@ private:
 	const QString _databasePath;
 
 	MTP::AuthKeyPtr _localKey;
+	std::unique_ptr<YodagramArchive> _yodagram;
 
 	base::flat_map<PeerId, FileKey> _draftsMap;
 	base::flat_map<PeerId, FileKey> _draftCursorsMap;

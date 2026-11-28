@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "storage/storage_account.h"
+#include "storage/storage_yodagram.h"
 
 #include "core/application.h"
 #include "core/core_settings.h"
@@ -817,6 +818,8 @@ void Account::writeMap() {
 }
 
 void Account::reset() {
+	_yodagram.reset();
+	QDir(_basePath + u"yodagram/"_q).removeRecursively();
 	_writeSearchSuggestionsTimer.cancel();
 
 	auto names = collectGoodNames();
@@ -1884,6 +1887,13 @@ EncryptionKey Account::cacheKey() const {
 
 EncryptionKey Account::cacheBigFileKey() const {
 	return cacheKey();
+}
+
+YodagramArchive &Account::yodagram() {
+	if (!_yodagram) {
+		_yodagram = std::make_unique<YodagramArchive>(*this);
+	}
+	return *_yodagram;
 }
 
 QString Account::cachePath() const {

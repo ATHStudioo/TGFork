@@ -60,6 +60,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_user.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "storage/storage_account.h"
+#include "storage/storage_yodagram.h"
 #include "mainwidget.h"
 #include "settings/sections/settings_premium.h"
 #include "ui/text/text_options.h"
@@ -1815,6 +1817,20 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 	}
 
 	const auto item = data();
+	struct RestoreOpacity {
+		Painter &p;
+		qreal value;
+		bool active;
+		~RestoreOpacity() {
+			if (active) {
+				p.setOpacity(value);
+			}
+		}
+	} restoreOpacity{ p, p.opacity(), bool(item->yodagramOriginalId()) };
+	if (restoreOpacity.active) {
+		const auto opacity = item->history()->session().local().yodagram().options().opacity;
+		p.setOpacity(restoreOpacity.value * opacity / 100.);
+	}
 	const auto media = this->media();
 
 	const auto gestureShift = context.gestureHorizontal.visualTranslationFor(
@@ -6026,6 +6042,9 @@ bool Message::displayRightActionComments() const {
 }
 
 std::optional<QSize> Message::rightActionSize() const {
+	if (data()->yodagramOriginalId()) {
+		return std::nullopt;
+	}
 	if (context() == Context::MediaEditor) {
 		return std::nullopt;
 	} else if (displayRightActionComments()) {

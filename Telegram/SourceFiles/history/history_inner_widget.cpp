@@ -2854,6 +2854,17 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 		}
 	}
 
+	if (_dragStateItem && _dragStateItem->yodagramOriginalId()) {
+		_menu = base::make_unique_q<Ui::PopupMenu>(
+			this, st::popupMenuWithIcons);
+		const auto id = _dragStateItem->fullId();
+		_menu->addAction(tr::lng_context_delete_msg(tr::now), [=, this] {
+			deleteItem(id);
+		}, &st::menuIconDelete);
+		_menu->popup(e->globalPos());
+		return;
+	}
+
 	const auto link = ClickHandler::getActive();
 	if (_controller->showFrozenError()) {
 		return;
@@ -6339,6 +6350,10 @@ void HistoryInner::deleteItem(FullMsgId itemId) {
 }
 
 void HistoryInner::deleteItem(not_null<HistoryItem*> item) {
+	if (item->yodagramOriginalId()) {
+		_controller->show(Box<DeleteMessagesBox>(item));
+		return;
+	}
 	if (item->isUploading()) {
 		_controller->cancelUploadLayer(item);
 		return;
@@ -6619,6 +6634,9 @@ auto HistoryInner::DelegateMixin()
 }
 
 bool CanSendReply(not_null<const HistoryItem*> item) {
+	if (item->yodagramOriginalId()) {
+		return false;
+	}
 	if (item->isEphemeral() && !CanReplyToEphemeral(item)) {
 		return false;
 	}

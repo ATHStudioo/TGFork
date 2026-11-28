@@ -86,6 +86,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "platform/platform_text_recognition.h"
 #include "storage/file_download.h"
 #include "storage/storage_account.h"
+#include "storage/storage_yodagram.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/chat_style.h"
 #include "ui/controls/swipe_handler.h"
@@ -6306,6 +6307,10 @@ void OverlayWidget::setSystemMediaControls(
 bool OverlayWidget::contentNeedsScreenshotProtection() const {
 	if (const auto story = _stories ? _stories->story() : nullptr) {
 		return story->forbidsForward();
+	}
+	if (_session && _session->local().yodagram().options().screenshots
+		&& (!_message || (!_message->isTtlCoveredMedia() && !_message->isEphemeral()))) {
+		return false;
 	}
 	return (_history && !_history->peer->allowsForwarding())
 		|| (_message && _message->forbidsSaving());

@@ -34,6 +34,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item_helpers.h"
 #include "iv/iv_rich_page.h"
 #include "main/main_session.h"
+#include "storage/storage_account.h"
+#include "storage/storage_yodagram.h"
 #include "window/notifications_manager.h"
 
 namespace Data {
@@ -181,6 +183,14 @@ void Histories::unloadAll() {
 
 void Histories::clearAll() {
 	_map.clear();
+}
+
+void Histories::refreshYodagramViews() {
+	for (const auto &[peerId, history] : _map) {
+		history->removeYodagramViews();
+		history->refreshYodagramMessages();
+	}
+	_owner->sendHistoryChangeNotifications();
 }
 
 void Histories::readInbox(not_null<History*> history) {
@@ -983,6 +993,13 @@ void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
 	for (const auto &itemId : ids) {
 		if (const auto item = _owner->message(itemId)) {
 			const auto history = item->history();
+			if (const auto original = item->yodagramOriginalId()) {
+				if (_owner->session().local().yodagram().remove({
+						itemId.peer, original })) {
+					remove.push_back(item);
+				}
+				continue;
+			}
 			if (item->isSavedMusicItem()) {
 				savedMusic.emplace(item->media()->document());
 				continue;
@@ -1018,6 +1035,9 @@ void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
 			} else if (item->isEphemeral()) {
 				_owner->session().ephemeralMessages().deleteMessage(item);
 				continue;
+			}
+			if (item->isRegular() && _owner->session().local().yodagram().enabled()) {
+				_owner->session().local().yodagram().remove(itemId);
 			}
 			remove.push_back(item);
 			if (item->isRegular()) {

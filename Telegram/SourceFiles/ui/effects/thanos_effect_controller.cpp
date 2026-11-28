@@ -68,6 +68,9 @@ void ThanosEffectController::captureItemsBatch(
 	_announcedRemoval.clear();
 	ensureScrollBaseline();
 	for (const auto &item : items) {
+		if (item->yodagramSuppressRemovalAnimation()) {
+			continue;
+		}
 		if (const auto view = _delegate.viewForItem(item)) {
 			const auto top = _delegate.itemTop(view);
 			const auto height = view->height();

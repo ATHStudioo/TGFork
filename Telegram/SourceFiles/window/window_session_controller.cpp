@@ -109,6 +109,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/download_manager_mtproto.h"
 #include "storage/file_upload.h"
 #include "storage/storage_account.h"
+#include "storage/storage_yodagram.h"
 #include "support/support_helper.h"
 #include "ui/boxes/boost_box.h"
 #include "ui/boxes/calendar_box.h"
@@ -2107,16 +2108,21 @@ void SessionController::init() {
 }
 
 void SessionController::setupScreenshotProtection() {
-	Core::App().screenshotProtection().addAmbientReason(
-		widget(),
-		activeChatValue(
-	) | rpl::map([](Dialogs::Key key) {
+	auto protectedChat = activeChatValue() | rpl::map([](Dialogs::Key key) {
 		const auto peer = key.peer();
 		return peer
-			? (Data::AllowsForwardingValue(peer)
-				| rpl::map(!rpl::mappers::_1))
+			? (Data::AllowsForwardingValue(peer) | rpl::map(!rpl::mappers::_1))
 			: (rpl::single(false) | rpl::type_erased);
-	}) | rpl::flatten_latest(), lifetime());
+	}) | rpl::flatten_latest();
+	Core::App().screenshotProtection().addAmbientReason(
+		widget(),
+		rpl::combine(
+			std::move(protectedChat),
+			session().local().yodagram().screenshotsAllowed(),
+			[](bool protectedChat, bool captureAllowed) {
+				return protectedChat && !captureAllowed;
+			}),
+		lifetime());
 }
 
 void SessionController::setupShortcuts() {

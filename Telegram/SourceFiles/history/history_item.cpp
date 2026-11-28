@@ -3543,6 +3543,9 @@ bool HistoryItem::allowsMediaDownloadControls() const {
 }
 
 bool HistoryItem::canDelete() const {
+	if (yodagramOriginalId()) {
+		return true;
+	}
 	if (isSponsored()) {
 		return false;
 	} else if (isEphemeral()) {
@@ -3579,6 +3582,9 @@ bool HistoryItem::canDelete() const {
 }
 
 bool HistoryItem::canDeleteForEveryone(TimeId now) const {
+	if (yodagramOriginalId()) {
+		return false;
+	}
 	const auto peer = _history->peer;
 	const auto &config = _history->session().serverConfig();
 	const auto messageToMyself = peer->isSelf();
@@ -3826,6 +3832,9 @@ void HistoryItem::translationDone(
 }
 
 bool HistoryItem::canReact() const {
+	if (yodagramOriginalId()) {
+		return false;
+	}
 	if (!isRegular()) {
 		return false;
 	} else if (isService()) {
@@ -4646,6 +4655,9 @@ bool HistoryItem::isService() const {
 }
 
 bool HistoryItem::unread(not_null<Data::Thread*> thread) const {
+	if (yodagramOriginalId()) {
+		return false;
+	}
 	// Messages from myself are always read, unless scheduled.
 	if (_history->peer->isSelf() && !isFromScheduled()) {
 		return false;

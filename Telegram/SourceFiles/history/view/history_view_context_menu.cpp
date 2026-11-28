@@ -1978,6 +1978,16 @@ base::unique_qptr<Ui::PopupMenu> FillContextMenu(
 	auto result = base::make_unique_q<Ui::PopupMenu>(
 		list,
 		st::popupMenuWithIcons);
+	if (item && item->yodagramOriginalId()) {
+		const auto controller = list->controller();
+		result->addAction(tr::lng_context_delete_msg(tr::now),
+			crl::guard(controller, [=] {
+				if (const auto current = controller->session().data().message(itemId)) {
+					controller->show(Box<DeleteMessagesBox>(current));
+				}
+			}), &st::menuIconDelete);
+		return result;
+	}
 
 	// Build the full message menu.
 	FillContextMenuItems(result, list, request, hasPollOption);

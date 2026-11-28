@@ -103,6 +103,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_ttl_validator.h"
 #include "mtproto/mtproto_config.h"
 #include "settings/sections/settings_advanced.h"
+#include "settings/sections/settings_yodagram.h"
 #include "settings/sections/settings_premium.h"
 #include "settings/settings_common.h"
 #include "support/support_helper.h"
@@ -1966,6 +1967,13 @@ void Filler::fillContextMenuActions() {
 
 void Filler::fillHistoryActions() {
 	addToggleMuteSubmenu(true);
+	if (_peer && !_peer->isMonoforum()) {
+		const auto controller = _controller;
+		const auto peerId = _peer->id;
+		_addAction(u"Yodagram"_q, crl::guard(controller, [=] {
+			Settings::ShowYodagramSettings(controller, peerId);
+		}), &st::menuIconManage);
+	}
 	addCreateTopic();
 	addInfo();
 	addViewAsTopics();

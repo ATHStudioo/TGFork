@@ -24,6 +24,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "lottie/lottie_icon.h"
 #include "main/main_session.h"
+#include "storage/storage_account.h"
+#include "storage/storage_yodagram.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/message_bubble.h"
 #include "ui/effects/reaction_fly_animation.h"
@@ -307,6 +309,15 @@ void BottomInfo::paint(
 		position.y(),
 		authorEditedWidth,
 		outerWidth);
+	if (_data.yodagramColor) {
+		const auto pen = p.pen();
+		const auto markerWidth = st::msgDateFont->width(u"× "_q);
+		p.setPen(QColor::fromRgba(*_data.yodagramColor));
+		p.drawTextLeft(right - markerWidth,
+			position.y(), outerWidth, u"×"_q);
+		p.setPen(pen);
+		right -= markerWidth;
+	}
 
 	if (_data.flags & Data::Flag::Silent) {
 		const auto &icon = inverted
@@ -596,6 +607,9 @@ QSize BottomInfo::countOptimalSize() {
 		return { st::historyShortcutStateSpace, st::msgDateFont->height };
 	}
 	auto width = 0;
+	if (_data.yodagramColor) {
+		width += st::msgDateFont->width(u"× "_q);
+	}
 	if (_data.flags & (Data::Flag::OutLayout | Data::Flag::Sending)) {
 		width += st::historySendStateSpace;
 	}
@@ -670,6 +684,10 @@ BottomInfo::Data BottomInfoDataFromMessage(not_null<Message*> message) {
 
 	auto result = BottomInfo::Data();
 	result.date = message->dateTime();
+	if (item->yodagramOriginalId()) {
+		result.yodagramColor = item->history()->session().local().yodagram().options().color;
+		return result;
+	}
 	result.effectId = item->effectId();
 	if (message->hasOutLayout()) {
 		result.flags |= Flag::OutLayout;

@@ -36,6 +36,16 @@ include(cmake/lib_tgcalls.cmake)
 include(cmake/lib_prisma.cmake)
 include(cmake/lib_fido2.cmake)
 include(cmake/lib_zxcvbn.cmake)
+include(FetchContent)
+FetchContent_Declare(yodagram_sqlite
+    URL https://sqlite.org/2026/sqlite-amalgamation-3530400.zip
+    URL_HASH SHA256=1e71ddf93849c6a6ecf58b827c0692073d2dd7ee40196158068f7b29f422e87d
+)
+FetchContent_MakeAvailable(yodagram_sqlite)
+add_library(yodagram_sqlite STATIC "${yodagram_sqlite_SOURCE_DIR}/sqlite3.c")
+target_include_directories(yodagram_sqlite PUBLIC "${yodagram_sqlite_SOURCE_DIR}")
+target_compile_definitions(yodagram_sqlite PRIVATE SQLITE_OMIT_LOAD_EXTENSION)
+target_link_libraries(Telegram PRIVATE yodagram_sqlite)
 include(cmake/lib_widget_renderer.cmake)
 include(cmake/lib_widget_sandbox.cmake)
 include(cmake/td_export.cmake)
@@ -2087,6 +2097,8 @@ PRIVATE
     settings/sections/settings_local_storage.cpp
     settings/sections/settings_local_storage.h
     settings/sections/settings_main.cpp
+    settings/sections/settings_yodagram.cpp
+    settings/sections/settings_yodagram.h
     settings/sections/settings_main.h
     settings/settings_recent_searches.cpp
     settings/settings_recent_searches.h
@@ -2145,6 +2157,8 @@ PRIVATE
     storage/serialize_peer.cpp
     storage/serialize_peer.h
     storage/storage_account.cpp
+    storage/storage_yodagram.cpp
+    storage/storage_yodagram.h
     storage/storage_account.h
     storage/storage_cloud_blob.cpp
     storage/storage_cloud_blob.h

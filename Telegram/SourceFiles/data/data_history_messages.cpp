@@ -185,12 +185,7 @@ void AppendHistoryClientSideMessages(
 		MessagePosition around,
 		not_null<MessagesSlice*> slice,
 		const std::vector<not_null<HistoryItem*>> &confirmed) {
-	auto messages = HistoryClientSideMessages(history);
-	messages.insert(end(messages), begin(confirmed), end(confirmed));
-	if (messages.empty()) {
-		RecomputeHistoryNearestToAround(history, slice, around);
-		return;
-	} else if (slice->ids.empty()) {
+	if (slice->ids.empty()) {
 		if (slice->skippedBefore != 0 || slice->skippedAfter != 0) {
 			return;
 		}
@@ -207,6 +202,14 @@ void AppendHistoryClientSideMessages(
 		dates.push_back(message->date());
 		++i;
 	}
+	if (!dates.empty() || (slice->skippedBefore == 0 && slice->skippedAfter == 0)) {
+		const auto first = (slice->skippedBefore == 0) ? TimeId(0) : dates.front();
+		const auto last = (slice->skippedAfter == 0)
+			? std::numeric_limits<TimeId>::max() : dates.back();
+		history->loadYodagramMessages(first, last);
+	}
+	auto messages = HistoryClientSideMessages(history);
+	messages.insert(end(messages), begin(confirmed), end(confirmed));
 	for (const auto &item : messages) {
 		if (ranges::find(slice->ids, item->fullId()) != end(slice->ids)) {
 			continue;
@@ -228,6 +231,18 @@ void AppendHistoryClientSideMessages(
 			auto to = dates.size();
 			for (; to != 0; --to) {
 				const auto checkId = slice->ids[to - 1].msg;
+				const auto original = item->yodagramOriginalId();
+				if (original && dates[to - 1] == date) {
+					const auto before = owner.message(slice->ids[to - 1]);
+					const auto beforeOriginal = before ? before->yodagramOriginalId() : MsgId();
+					if (slice->ids[to - 1].peer == item->history()->peer->id
+						&& (beforeOriginal || IsServerMsgId(checkId))) {
+						if ((beforeOriginal ? beforeOriginal : checkId) < original) {
+							break;
+						}
+						continue;
+					}
+				}
 				if (dates[to - 1] > date) {
 					continue;
 				} else if (dates[to - 1] < date

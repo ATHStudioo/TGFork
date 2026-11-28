@@ -1035,6 +1035,10 @@ public:
 	[[nodiscard]] HistoryItem *messageWithPeer(PeerId id) const;
 
 private:
+	void recordYodagramDeletion(
+		PeerId peerId,
+		const QVector<MTPint> &data,
+		const std::vector<not_null<HistoryItem*>> &items);
 	using Messages = std::unordered_map<MsgId, not_null<HistoryItem*>>;
 
 	struct NextToUpgradeGift {

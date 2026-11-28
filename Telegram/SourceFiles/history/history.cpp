@@ -73,6 +73,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "spellcheck/spellcheck_types.h"
 #include "storage/localstorage.h"
 #include "storage/storage_account.h"
+#include "storage/storage_yodagram.h"
+#include "data/data_document_media.h"
+#include "data/data_photo_media.h"
 #include "storage/storage_facade.h"
 #include "storage/storage_shared_media.h"
 #include "support/support_helper.h"
@@ -713,6 +716,9 @@ not_null<HistoryItem*> History::insertItem(
 
 	const auto result = i->get();
 	owner().registerMessage(result);
+	if (result->isRegular()) {
+		session().local().yodagram().remember(*result);
+	}
 
 	Ensures(ok);
 	return result;
@@ -2353,7 +2359,14 @@ MsgId History::outboxReadTillId() const {
 }
 
 HistoryItem *History::lastAvailableMessage() const {
-	return isEmpty() ? nullptr : blocks.back()->messages.back()->data().get();
+	for (const auto &block : ranges::views::reverse(blocks)) {
+		for (const auto &view : ranges::views::reverse(block->messages)) {
+			if (!view->data()->yodagramOriginalId()) {
+				return view->data().get();
+			}
+		}
+	}
+	return nullptr;
 }
 
 int History::unreadCount() const {
@@ -4245,7 +4258,11 @@ void History::insertMessageToBlocks(not_null<HistoryItem*> item) {
 	Expects(item->mainView() == nullptr);
 
 	if (isEmpty()) {
-		addNewToBack(item, false);
+		if (item->yodagramOriginalId()) {
+			addItemToBlock(item);
+		} else {
+			addNewToBack(item, false);
+		}
 		return;
 	}
 
@@ -4257,7 +4274,8 @@ void History::insertMessageToBlocks(not_null<HistoryItem*> item) {
 				++itemIndex;
 				addNewInTheMiddle(item, blockIndex, itemIndex);
 				const auto lastDate = chatListTimeId();
-				if (!lastDate || itemDate >= lastDate) {
+				if (!item->yodagramOriginalId()
+					&& (!lastDate || itemDate >= lastDate)) {
 					setLastMessage(item);
 					owner().notifyHistoryChangeDelayed(this);
 				}
@@ -4269,6 +4287,120 @@ void History::insertMessageToBlocks(not_null<HistoryItem*> item) {
 	startBuildingFrontBlock();
 	addItemToBlock(item);
 	finishBuildingFrontBlock();
+}
+
+void History::refreshYodagramMessages() {
+	if (isEmpty() && (!loadedAtTop() || !loadedAtBottom())) {
+		return;
+	}
+	const auto first = loadedAtTop() ? TimeId(0)
+		: blocks.front()->messages.front()->data()->date();
+	const auto last = loadedAtBottom() ? std::numeric_limits<TimeId>::max()
+		: blocks.back()->messages.back()->data()->date();
+	loadYodagramMessages(first, last);
+	auto changed = false;
+	for (const auto &item : _clientSideMessages) {
+		if (item->yodagramOriginalId() && !item->mainView()
+			&& item->date() >= first && item->date() <= last) {
+			insertMessageToBlocks(item);
+			changed = true;
+		}
+	}
+	if (changed) {
+		owner().notifyHistoryChangeDelayed(this);
+	}
+}
+
+void History::loadYodagramMessages(TimeId first, TimeId last) {
+	auto &archive = session().local().yodagram();
+	if (!archive.shows(*peer)) {
+		return;
+	}
+	auto existing = base::flat_set<MsgId>();
+	for (const auto &item : _clientSideMessages) {
+		if (const auto original = item->yodagramOriginalId()) {
+			existing.emplace(original);
+		}
+	}
+	for (const auto &record : archive.deleted(peer->id, first, last)) {
+		if (existing.contains(record.id.msg)
+			|| owner().message(record.id)) {
+			continue;
+		}
+		const auto flags = MessageFlag::Local | MessageFlag::HistoryEntry
+			| MessageFlag::HasFromId;
+		const auto id = owner().nextLocalMessageId();
+		auto fields = HistoryItemCommonFields{
+			.id = id,
+			.flags = record.outgoing ? (flags | MessageFlag::Outgoing) : flags,
+			.from = record.author,
+			.date = record.date,
+		};
+		const auto mediaId = (uint64(1) << 63) | uint64(id.bare);
+		const auto bytes = archive.mediaBytes(record.digest);
+		auto text = TextWithEntities{ record.text };
+		auto item = (HistoryItem*)nullptr;
+		using Kind = Storage::YodagramMedia;
+		if (!bytes.isEmpty() && record.media == Kind::Photo
+			&& record.width > 0 && record.height > 0
+			&& record.width <= 16384 && record.height <= 16384) {
+			const auto photo = ImageWithLocation{
+				.location = ImageLocation(DownloadLocation{ InMemoryLocation{ bytes } },
+					record.width, record.height),
+				.bytes = bytes,
+				.bytesCount = int(bytes.size()),
+			};
+			const auto local = owner().photo(mediaId, 0, {}, record.date, 0,
+				false, {}, photo, photo, photo, {}, {}, 0);
+			item = makeMessage(std::move(fields), local, text);
+		} else if (!bytes.isEmpty() && record.media != Kind::None
+			&& record.media != Kind::Photo) {
+			auto attributes = QVector<MTPDocumentAttribute>();
+			if (record.media == Kind::Voice) {
+				attributes.push_back(MTP_documentAttributeAudio(
+					MTP_flags(MTPDdocumentAttributeAudio::Flag::f_voice),
+					MTP_int(int(record.duration / 1000)), MTPstring(),
+					MTPstring(), MTPbytes()));
+			} else {
+				const auto flags = record.media == Kind::Round
+					? MTPDdocumentAttributeVideo::Flag::f_round_message
+					: MTPDdocumentAttributeVideo::Flag(0);
+				attributes.push_back(MTP_documentAttributeVideo(
+					MTP_flags(flags), MTP_double(record.duration / 1000.),
+					MTP_int(std::clamp(record.width, 1, 16384)),
+					MTP_int(std::clamp(record.height, 1, 16384)),
+					MTPint(), MTPdouble(), MTPstring()));
+			}
+			const auto local = owner().document(mediaId, 0, {}, record.date,
+				attributes, record.mime, {}, {}, {}, false, 0, bytes.size());
+			const auto view = local->createMediaView();
+			view->setBytes(bytes);
+			item = makeMessage(std::move(fields), local, text);
+			item->setYodagramMediaView(view);
+		}
+		if (!item) {
+			if (text.text.isEmpty() && record.media != Kind::None) {
+				text.text = u"Media unavailable"_q;
+			}
+			item = makeMessage(std::move(fields), text, MTP_messageMediaEmpty());
+		}
+		item->setYodagramOriginalId(record.id.msg);
+	}
+}
+
+void History::removeYodagramViews() {
+	auto remove = std::vector<not_null<HistoryItem*>>();
+	for (const auto &item : _clientSideMessages) {
+		if (item->yodagramOriginalId()) {
+			remove.push_back(item);
+		}
+	}
+	for (const auto &item : remove) {
+		item->destroy();
+	}
+	if (!remove.empty()) {
+		owner().notifyHistoryChangeDelayed(this);
+	}
 }
 
 void History::checkLocalMessages() {
@@ -4285,10 +4417,12 @@ void History::checkLocalMessages() {
 		return (date >= firstDate && date < lastDate);
 	};
 	for (const auto &item : _clientSideMessages) {
-		if (!item->mainView() && goodDate(item->date())) {
+		if (!item->yodagramOriginalId()
+			&& !item->mainView() && goodDate(item->date())) {
 			insertMessageToBlocks(item);
 		}
 	}
+	refreshYodagramMessages();
 	if (peer->isChannel()
 		&& !_joinedMessage
 		&& peer->asChannel()->inviter

@@ -87,6 +87,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "passport/passport_form_controller.h"
 #include "spellcheck/spellcheck_highlight_syntax.h"
 #include "storage/storage_account.h"
+#include "storage/storage_yodagram.h"
 #include "storage/storage_encrypted_file.h"
 #include "tgw/tgw_storage.h"
 #include "ui/image/image_location_factory.h" // Images::FromPhotoSize
@@ -2037,6 +2038,12 @@ void Session::documentLoadProgress(not_null<DocumentData*> document) {
 void Session::documentLoadDone(not_null<DocumentData*> document) {
 	notifyDocumentLayoutChanged(document);
 	_documentLoadProgress.fire_copy(document);
+	const auto i = _documentItems.find(document);
+	if (i != _documentItems.end()) {
+		for (const auto &item : i->second) {
+			_session->local().yodagram().remember(*item);
+		}
+	}
 }
 
 void Session::documentLoadFail(
@@ -2054,6 +2061,12 @@ void Session::photoLoadProgress(not_null<PhotoData*> photo) {
 void Session::photoLoadDone(not_null<PhotoData*> photo) {
 	notifyPhotoLayoutChanged(photo);
 	_photoLoadProgress.fire_copy(photo);
+	const auto i = _photoItems.find(photo);
+	if (i != _photoItems.end()) {
+		for (const auto &[item, count] : i->second) {
+			_session->local().yodagram().remember(*item);
+		}
+	}
 }
 
 void Session::photoLoadFail(
@@ -3077,6 +3090,7 @@ bool Session::updateExistingMessage(const MTPDmessage &data) {
 		return false;
 	}
 	existing->applySentMessage(data);
+	_session->local().yodagram().remember(*existing);
 	const auto result = (existing->mainView() != nullptr);
 	if (result) {
 		stickers().checkSavedGif(existing);
@@ -3107,6 +3121,7 @@ void Session::updateEditedMessage(const MTPMessage &data) {
 	}, [&](const auto &data) {
 		existing->applyEdition(HistoryMessageEdition(_session, data));
 	});
+	_session->local().yodagram().remember(*existing);
 }
 
 void Session::processMessages(
@@ -3368,6 +3383,28 @@ void Session::checkFormattedDateUpdates() {
 	scheduleNextFormattedDateUpdate();
 }
 
+void Session::recordYodagramDeletion(
+		PeerId peerId,
+		const QVector<MTPint> &data,
+		const std::vector<not_null<HistoryItem*>> &items) {
+	auto &archive = _session->local().yodagram();
+	if (!archive.enabled()) {
+		return;
+	}
+	auto ids = std::vector<MsgId>();
+	ids.reserve(data.size());
+	for (const auto &id : data) {
+		ids.emplace_back(id.v);
+	}
+	for (const auto &item : items) {
+		if (archive.canRemember(*item)) {
+			archive.remember(*item);
+			item->suppressYodagramRemovalAnimation();
+		}
+	}
+	archive.markDeleted(peerId, ids);
+}
+
 void Session::processMessagesDeleted(
 		PeerId peerId,
 		const QVector<MTPint> &data) {
@@ -3375,6 +3412,7 @@ void Session::processMessagesDeleted(
 	const auto list = messagesList(peerId);
 	const auto affected = historyLoaded(peerId);
 	if (!list && !affected) {
+		recordYodagramDeletion(peerId, data, {});
 		return;
 	}
 
@@ -3390,6 +3428,7 @@ void Session::processMessagesDeleted(
 			affected->unknownMessageDeleted(messageId.v);
 		}
 	}
+	recordYodagramDeletion(peerId, data, toDestroy);
 	if (!toDestroy.empty()) {
 		notifyItemsAboutToBeDestroyed(toDestroy);
 		for (const auto &item : toDestroy) {
@@ -3397,6 +3436,7 @@ void Session::processMessagesDeleted(
 		}
 	}
 	for (const auto &history : historiesToCheck) {
+		history->refreshYodagramMessages();
 		if (!history->chatListMessageKnown()) {
 			history->requestChatListMessage();
 		}
@@ -3414,6 +3454,7 @@ void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
 			historiesToCheck.emplace(history);
 		}
 	}
+	recordYodagramDeletion({}, data, toDestroy);
 	if (!toDestroy.empty()) {
 		notifyItemsAboutToBeDestroyed(toDestroy);
 		for (const auto &item : toDestroy) {
@@ -3421,6 +3462,7 @@ void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
 		}
 	}
 	for (const auto &history : historiesToCheck) {
+		history->refreshYodagramMessages();
 		if (!history->chatListMessageKnown()) {
 			history->requestChatListMessage();
 		}
@@ -3659,6 +3701,9 @@ HistoryItem *Session::addNewMessage(
 		data,
 		localFlags,
 		type);
+	if (type == NewMessageType::Unread) {
+		_session->local().yodagram().remember(*result, true);
+	}
 	if (type == NewMessageType::Unread) {
 		CheckForSwitchInlineButton(result);
 	}
